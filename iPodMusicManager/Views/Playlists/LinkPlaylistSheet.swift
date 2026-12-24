@@ -17,7 +17,6 @@ struct LinkPlaylistSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Header
             HStack {
                 Text("Link a Playlist")
                     .font(.headline)

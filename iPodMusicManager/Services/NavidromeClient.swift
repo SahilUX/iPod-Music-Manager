@@ -203,5 +203,5 @@ enum CredentialStore {
     }
 }
 
-// Alias so existing call sites don't need changing
+// Misnamed: this stores in UserDefaults, not the Keychain.
 typealias KeychainHelper = CredentialStore

@@ -28,7 +28,6 @@ struct ServerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Browse mode picker
             HStack(spacing: 4) {
                 ForEach(ServerBrowseMode.allCases, id: \.self) { m in
                     Button {
@@ -53,7 +52,6 @@ struct ServerView: View {
 
             Divider()
 
-            // Content
             Group {
                 switch mode {
                 case .artists:   artistsContent
@@ -217,7 +215,6 @@ struct AllSongsListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sort bar
             HStack(spacing: 4) {
                 Text("Sort:")
                     .font(.caption).foregroundStyle(.secondary)

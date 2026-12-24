@@ -240,9 +240,6 @@ final class LibraryReprocessor: ObservableObject {
         //    format — we abort without deleting, so the existing track is never lost.
         let playlists = await appleMusic.playlistsContaining(title: record.title, artist: record.artist)
         let oldIDs = Set(await appleMusic.trackDatabaseIDs(title: record.title, artist: record.artist))
-        // Import returns the new track's ID, or nil if Apple Music rejected the format.
-        // Only delete the old track once a new one is positively confirmed, so the
-        // existing track is never lost.
         guard let newID = try await appleMusic.importTrack(m4aURL: outURL) else {
             throw QueueError.importRejected(format)
         }

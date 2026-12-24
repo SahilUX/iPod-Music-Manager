@@ -143,8 +143,7 @@ final class QueueViewModel: ObservableObject {
             defer { try? FileManager.default.removeItem(at: m4aURL) }
 
             job.status = .importing
-            // Apple Music silently ignores formats it can't import (e.g. FLAC): `add`
-            // succeeds but returns no track. A nil ID means nothing landed.
+            // nil: Apple Music silently rejected the format (e.g. FLAC).
             guard let newID = try await appleMusic.importTrack(m4aURL: m4aURL) else {
                 throw QueueError.importRejected(format)
             }

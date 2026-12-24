@@ -101,8 +101,7 @@ final class PlaylistSyncService: ObservableObject {
                 Set((await appleMusic.playlistTrackIdentities(playlistName: playlistName) ?? []).map(\.id))
 
             // --- Reconcile every current track ---
-            // In library  -> ensure it's in the playlist (add by ID if missing; reconciles
-            //                playlists that were left empty by older buggy syncs).
+            // In library  -> ensure it's in the playlist (add by ID if missing).
             // Not in library -> enqueue for download/convert/import.
             var toEnqueue: [NavidromeTrack] = []
             var addedToPlaylist = 0
