@@ -40,7 +40,7 @@ Switch icons in **Settings → General → App Icon**.
 
 ## Requirements
 
-- macOS 14 Ventura or later
+- macOS 14 Sonoma or later
 - [ffmpeg](https://formulae.brew.sh/formula/ffmpeg): `brew install ffmpeg`
 - A running [Navidrome](https://www.navidrome.org/) instance (any version with Subsonic API)
 

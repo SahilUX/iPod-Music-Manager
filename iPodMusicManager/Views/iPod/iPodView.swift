@@ -25,7 +25,6 @@ struct iPodView: View {
                 Text(device.name)
                     .font(.title3).fontWeight(.semibold)
 
-                // Storage bar
                 VStack(alignment: .leading, spacing: 3) {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -52,7 +51,6 @@ struct iPodView: View {
 
     private var actionsCard: some View {
         HStack(spacing: 12) {
-            // Sync
             Button {
                 Task { await iPodService.sync(device: device) }
             } label: {
@@ -65,7 +63,6 @@ struct iPodView: View {
             .buttonStyle(.borderedProminent)
             .disabled(device.isSyncing)
 
-            // Eject
             Button {
                 Task { await iPodService.eject(device: device) }
             } label: {

@@ -153,7 +153,6 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
 
-                // App Icon picker
                 VStack(alignment: .leading, spacing: 8) {
                     Text("App Icon")
                         .font(.subheadline).fontWeight(.semibold).foregroundStyle(.secondary)
@@ -165,7 +164,6 @@ struct SettingsView: View {
                     }
                 }
 
-                // ffmpeg
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Conversion")
                         .font(.subheadline).fontWeight(.semibold).foregroundStyle(.secondary)
@@ -243,10 +241,8 @@ struct SettingsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
 
-                // Re-process existing library
                 reprocessSection
 
-                // Notifications
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Notifications")
                         .font(.subheadline).fontWeight(.semibold).foregroundStyle(.secondary)

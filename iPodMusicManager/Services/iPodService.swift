@@ -70,7 +70,6 @@ final class iPodService: ObservableObject {
         connectedDevices.removeAll { $0.id == device.id }
 
         // Disk mode iPods: use NSWorkspace for safe unmount/eject
-        // Avoids unsafe statfs C string handling
         do {
             try NSWorkspace.shared.unmountAndEjectDevice(at: device.volumeURL)
         } catch {

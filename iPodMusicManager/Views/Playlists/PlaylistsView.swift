@@ -8,11 +8,9 @@ struct PlaylistsView: View {
 
     var body: some View {
         HSplitView {
-            // Left — playlist list
             sidebarList
                 .frame(minWidth: 180, idealWidth: 220, maxWidth: 280)
 
-            // Right — detail
             if let id = selectedId, let link = playlistSync.links.first(where: { $0.id == id }) {
                 PlaylistDetailView(link: link)
                     .environmentObject(playlistSync)
