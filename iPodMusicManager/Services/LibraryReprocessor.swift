@@ -180,8 +180,9 @@ final class LibraryReprocessor: ObservableObject {
 
         let sources = ReprocessIdentity.verifiedSources(for: current.map(\.identity), byTitle: byTitle)
         var reconverted = 0, artUpdated = 0, skipped = 0, failed = 0
+        var stopReason: String?
 
-        for (i, record) in targets.enumerated() {
+        targetLoop: for (i, record) in targets.enumerated() {
             progress = Double(i) / Double(targets.count)
             statusText = "\(record.title) — \(record.artist)"
             guard currentAccount == account, let identity = record.libraryIdentity,
@@ -207,6 +208,11 @@ final class LibraryReprocessor: ObservableObject {
                         skipped += 1
                     }
                 }
+            } catch let error as ReprocessError {
+                // This applies to every track, so continuing would add an unusable copy of each.
+                failed += 1
+                stopReason = error.localizedDescription
+                break targetLoop
             } catch {
                 failed += 1
             }
@@ -217,8 +223,9 @@ final class LibraryReprocessor: ObservableObject {
         if reconverted > 0 { parts.append("\(reconverted) re-converted") }
         if artUpdated > 0  { parts.append("\(artUpdated) art updated") }
         if skipped > 0     { parts.append("\(skipped) skipped (source or track could not be verified)") }
-        if failed > 0      { parts.append("\(failed) failed") }
+        if failed > 0      { parts.append("\(failed) failed (check Apple Music for an extra copy)") }
         lastSummary = parts.isEmpty ? "Nothing to do." : parts.joined(separator: ", ") + "."
+        if let stopReason { lastSummary = "\(stopReason) \(lastSummary ?? "")" }
         await notify(summary: lastSummary ?? "")
     }
 
@@ -281,7 +288,7 @@ final class LibraryReprocessor: ObservableObject {
         )
         defer { try? FileManager.default.removeItem(at: outURL) }
 
-        let playlists = await appleMusic.playlistsContaining(databaseID: identity.databaseID)
+        let playlists = try await appleMusic.playlistsContaining(databaseID: identity.databaseID)
         guard currentAccount == account else { return false }
         guard let newID = try await appleMusic.importTrack(m4aURL: outURL),
               !existingIDs.contains(newID),
@@ -291,6 +298,9 @@ final class LibraryReprocessor: ObservableObject {
                       && abs(Double($0.duration) - Double(identity.duration)) <= 1
               }) else {
             throw QueueError.importRejected(format)
+        }
+        guard (try? await appleMusic.ownsCopy(databaseID: newID, of: outURL)) == true else {
+            throw ReprocessError.fileNotCopied
         }
         guard currentAccount == account else { return false }
         try await appleMusic.deleteTrack(matching: identity)
@@ -327,5 +337,13 @@ final class LibraryReprocessor: ObservableObject {
         content.sound = .default
         let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         try? await UNUserNotificationCenter.current().add(req)
+    }
+}
+
+enum ReprocessError: LocalizedError {
+    case fileNotCopied
+
+    var errorDescription: String? {
+        "Stopped: Apple Music didn’t confirm its own copy of the new file. In Music, turn on Settings → Files → “Copy files to Music Media folder when adding to library”."
     }
 }

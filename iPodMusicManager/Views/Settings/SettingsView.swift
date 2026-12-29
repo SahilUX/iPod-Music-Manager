@@ -326,7 +326,7 @@ struct SettingsView: View {
 
                     if let summary = reprocessor.lastSummary {
                         Text(summary)
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(5)
                     } else if let scan = reprocessor.scanSummary {
                         Text(outdated > 0 ? "\(scan) — \(outdated) differ from current settings."
                                           : "\(scan) All match the current settings.")

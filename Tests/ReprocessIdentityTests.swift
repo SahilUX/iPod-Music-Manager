@@ -35,6 +35,22 @@ struct ReprocessIdentityTests {
         let catalog = [track.matchKey[0]: [good]]
         precondition(ReprocessIdentity.verifiedSources(for: [track], byTitle: catalog)[track] == good.id)
         precondition(ReprocessIdentity.verifiedSources(for: [track, oppositeDuration], byTitle: catalog).isEmpty)
-        print("Passed 8 reprocess identity checks")
+
+        for (first, second) in [("கா", "கி"), ("दिल", "दल"), ("عَلَم", "عِلْم"), ("か", "が")] {
+            precondition(TrackMatch.key(title: first, artist: "x") != TrackMatch.key(title: second, artist: "x"))
+            let marked = ReprocessIdentity(databaseID: 1, title: first, artist: "歌手", album: "Live", duration: 120)
+            let otherSong = try song("other", title: second)
+            precondition(marked.uniqueSource(in: [otherSong]) == nil)
+        }
+        let decomposed = ReprocessIdentity(databaseID: 1, title: "Cafe\u{301}", artist: "歌手", album: "Live", duration: 120)
+        let composedSong = try song("composed", title: "Caf\u{e9}")
+        precondition(decomposed.uniqueSource(in: [composedSong])?.id == "composed")
+        let noAlbum = ReprocessIdentity(databaseID: 1, title: "導入", artist: "歌手", album: "", duration: 120)
+        let noAlbumSong = try song("no-album", album: "")
+        precondition(noAlbum.uniqueSource(in: [noAlbumSong]) == nil)
+        let noDuration = ReprocessIdentity(databaseID: 1, title: "導入", artist: "歌手", album: "Live", duration: 0)
+        let noDurationSong = try song("no-duration", duration: 0)
+        precondition(noDuration.uniqueSource(in: [noDurationSong]) == nil)
+        print("Passed reprocess identity checks")
     }
 }

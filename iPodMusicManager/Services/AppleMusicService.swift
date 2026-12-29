@@ -130,8 +130,8 @@ final class AppleMusicService {
 
     /// Names of user playlists that currently contain the track — captured before a
     /// replace so membership can be restored afterward.
-    func playlistsContaining(databaseID: Int) async -> [String] {
-        let result = try? await osascriptResult("""
+    func playlistsContaining(databaseID: Int) async throws -> [String] {
+        let result = try await osascriptResult("""
         tell application "Music"
             set out to ""
             repeat with p in user playlists
@@ -144,10 +144,33 @@ final class AppleMusicService {
             return out
         end tell
         """)
-        return (result ?? "")
+        return result
             .split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+    }
+
+    /// Whether Music made its own copy of an imported file. With "Copy files to Music
+    /// Media folder when adding to library" off, the track points at the temporary file,
+    /// which is deleted after the import.
+    func ownsCopy(databaseID: Int, of importedURL: URL) async throws -> Bool {
+        let imported = importedURL.resolvingSymlinksInPath().path
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
+            let location = try await osascriptResult("""
+            tell application "Music"
+                set matches to (tracks of library playlist 1 whose database ID is \(databaseID))
+                if (count of matches) is not 1 then error "Track is no longer available"
+                set t to item 1 of matches
+                set f to location of t
+                return POSIX path of f
+            end tell
+            """).trimmingCharacters(in: .newlines)
+            if !location.isEmpty, URL(fileURLWithPath: location).resolvingSymlinksInPath().path != imported {
+                return true
+            }
+        }
+        return false
     }
 
     /// Sets cover art on an existing library track from raw image data.
