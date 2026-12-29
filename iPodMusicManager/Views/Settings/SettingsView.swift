@@ -30,6 +30,7 @@ struct SettingsView: View {
     @State private var serverURL = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var credentialSaveFailed = false
     @State private var connectionStatus = ""
     @State private var isTesting = false
     @State private var ffmpegStatus = ""
@@ -115,9 +116,15 @@ struct SettingsView: View {
             .background(Color(NSColor.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
 
+            if URLComponents(string: serverURL)?.scheme?.lowercased() == "http" {
+                Text("HTTP is unencrypted. Use HTTPS to protect your connection.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             HStack(spacing: 12) {
                 Button("Save & Test") {
-                    navidrome.configure(url: serverURL, username: username, password: password)
+                    credentialSaveFailed = !navidrome.configure(url: serverURL, username: username, password: password)
                     isTesting = true
                     connectionStatus = "Testing…"
                     Task {
@@ -141,6 +148,12 @@ struct SettingsView: View {
                         .foregroundStyle(connectionStatus.hasPrefix("●") ? .green : .red)
                         .lineLimit(1)
                 }
+            }
+
+            if credentialSaveFailed {
+                Text("Keychain save failed. These credentials are available for this session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()

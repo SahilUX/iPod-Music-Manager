@@ -206,22 +206,28 @@ final class ConversionPipeline {
         }
     }
 
-    private func run(_ executable: String, _ args: [String]) async throws {
+    func run(_ executable: String, _ args: [String]) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: executable)
-            proc.arguments = args
-            let errPipe = Pipe()
-            proc.standardError = errPipe
-            proc.terminationHandler = { p in
-                if p.terminationStatus == 0 {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: executable)
+                proc.arguments = args
+                let errPipe = Pipe()
+                proc.standardError = errPipe
+                do { try proc.run() } catch {
+                    cont.resume(throwing: error)
+                    return
+                }
+                // A full pipe blocks the child, so read to EOF before waiting for exit.
+                let diagnostics = errPipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                if proc.terminationStatus == 0 {
                     cont.resume()
                 } else {
-                    let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-                    cont.resume(throwing: ConversionError.processFailed(executable, p.terminationStatus, msg))
+                    let msg = String(decoding: diagnostics, as: UTF8.self)
+                    cont.resume(throwing: ConversionError.processFailed(executable, proc.terminationStatus, msg))
                 }
             }
-            do { try proc.run() } catch { cont.resume(throwing: error) }
         }
     }
 }
