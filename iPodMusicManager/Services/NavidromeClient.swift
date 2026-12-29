@@ -30,7 +30,7 @@ final class NavidromeClient: ObservableObject {
         self.baseURL = url.hasSuffix("/") ? String(url.dropLast()) : url
         self.username = username
         self.password = password
-        guard credentials.savePassword(password) else { return false }
+        guard credentials.savePassword(password, url: baseURL, username: username) else { return false }
         credentials.defaults.set(url, forKey: "navidrome_url")
         credentials.defaults.set(username, forKey: "navidrome_user")
         return true
@@ -40,7 +40,7 @@ final class NavidromeClient: ObservableObject {
         let url = credentials.defaults.string(forKey: "navidrome_url") ?? ""
         baseURL = url.hasSuffix("/") ? String(url.dropLast()) : url
         username = credentials.defaults.string(forKey: "navidrome_user") ?? ""
-        password = credentials.loadPassword() ?? ""
+        password = credentials.loadPassword(url: baseURL, username: username) ?? ""
     }
 
     func ping() async throws {
@@ -215,37 +215,38 @@ struct CredentialStore {
         self.keychain = keychain
     }
 
-    func savePassword(_ password: String) -> Bool {
-        guard keychain.write(password), keychain.read() == password else { return false }
+    func savePassword(_ password: String, url: String, username: String) -> Bool {
+        let account = "\(url.utf8.count):\(url)\(username)"
+        guard keychain.write(password, account: account), keychain.read(account: account) == password else { return false }
         defaults.removeObject(forKey: legacyKey)
         return true
     }
 
-    func loadPassword() -> String? {
+    func loadPassword(url: String, username: String) -> String? {
         if let legacy = defaults.string(forKey: legacyKey) {
-            _ = savePassword(legacy)
+            _ = savePassword(legacy, url: url, username: username)
             return legacy
         }
-        return keychain.read()
+        return keychain.read(account: "\(url.utf8.count):\(url)\(username)")
     }
 }
 
 protocol PasswordStorage {
-    func read() -> String?
-    func write(_ password: String) -> Bool
+    func read(account: String) -> String?
+    func write(_ password: String, account: String) -> Bool
 }
 
 struct KeychainPasswordStorage: PasswordStorage {
-    private var query: [String: Any] {
+    private func query(account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "com.sahil.iPodMusicManager",
-            kSecAttrAccount as String: "navidrome"
+            kSecAttrAccount as String: account
         ]
     }
 
-    func read() -> String? {
-        var lookup = query
+    func read(account: String) -> String? {
+        var lookup = query(account: account)
         lookup[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
@@ -253,7 +254,8 @@ struct KeychainPasswordStorage: PasswordStorage {
         return String(data: data, encoding: .utf8)
     }
 
-    func write(_ password: String) -> Bool {
+    func write(_ password: String, account: String) -> Bool {
+        let query = query(account: account)
         let data = Data(password.utf8)
         let changes = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)

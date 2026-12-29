@@ -1,13 +1,14 @@
 import Foundation
+import CryptoKit
 
 private final class MemoryKeychain: PasswordStorage {
-    var stored: String?
+    var stored: [String: String] = [:]
     var writable = false
     var readable = true
-    func read() -> String? { readable ? stored : nil }
-    func write(_ password: String) -> Bool {
+    func read(account: String) -> String? { readable ? stored[account] : nil }
+    func write(_ password: String, account: String) -> Bool {
         guard writable else { return false }
-        stored = password
+        stored[account] = password
         return true
     }
 }
@@ -22,18 +23,21 @@ struct NavidromeCredentialTests {
         let keychain = MemoryKeychain()
         let store = CredentialStore(defaults: preferences, keychain: keychain)
         preferences.set("fake-legacy", forKey: "navidrome_pass")
-        precondition(store.loadPassword() == "fake-legacy")
+        precondition(store.loadPassword(url: "http://localhost:4533/test", username: "stub") == "fake-legacy")
         precondition(preferences.string(forKey: "navidrome_pass") == "fake-legacy")
         keychain.writable = true
         keychain.readable = false
-        precondition(store.loadPassword() == "fake-legacy")
+        precondition(store.loadPassword(url: "http://localhost:4533/test", username: "stub") == "fake-legacy")
         precondition(preferences.string(forKey: "navidrome_pass") == "fake-legacy")
         keychain.readable = true
-        precondition(store.loadPassword() == "fake-legacy")
+        precondition(store.loadPassword(url: "http://localhost:4533/test", username: "stub") == "fake-legacy")
         precondition(preferences.string(forKey: "navidrome_pass") == nil)
 
         let client = NavidromeClient(credentials: store)
         precondition(client.configure(url: "http://localhost:4533/test/", username: "stub", password: "fake-new"))
+        keychain.readable = false
+        precondition(!client.configure(url: "http://localhost:4534", username: "other", password: "different"))
+        keychain.readable = true
         let restored = NavidromeClient(credentials: store)
         restored.loadSavedCredentials()
         precondition(restored.password == "fake-new")
@@ -43,8 +47,11 @@ struct NavidromeCredentialTests {
                   let items = components.queryItems else { fatalError("Missing request URL") }
             precondition(components.scheme == "http")
             precondition(!items.contains { $0.name == "p" || $0.value == "fake-new" })
-            precondition(items.first { $0.name == "t" }?.value?.count == 32)
-            return items.first { $0.name == "s" }?.value
+            guard let salt = items.first(where: { $0.name == "s" })?.value else { fatalError("Missing salt") }
+            let expected = Insecure.MD5.hash(data: Data(("fake-new" + salt).utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            precondition(items.first { $0.name == "t" }?.value == expected)
+            return salt
         }
         precondition(Set(salts).count == 3)
         print("Passed migration, failed write and read-back, reload, and three request URL checks")

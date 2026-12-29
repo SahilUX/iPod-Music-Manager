@@ -30,6 +30,7 @@ struct SettingsView: View {
     @State private var serverURL = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var credentialSaveFailed = false
     @State private var connectionStatus = ""
     @State private var isTesting = false
     @State private var ffmpegStatus = ""
@@ -122,7 +123,7 @@ struct SettingsView: View {
 
             HStack(spacing: 12) {
                 Button("Save & Test") {
-                    let saved = navidrome.configure(url: serverURL, username: username, password: password)
+                    credentialSaveFailed = !navidrome.configure(url: serverURL, username: username, password: password)
                     isTesting = true
                     connectionStatus = "Testing…"
                     Task {
@@ -131,9 +132,6 @@ struct SettingsView: View {
                             connectionStatus = "● Connected — Navidrome \(navidrome.serverVersion ?? "")"
                         } catch {
                             connectionStatus = "✗ \(error.localizedDescription)"
-                        }
-                        if !saved {
-                            connectionStatus = "Keychain save failed. Credentials are available for this session."
                         }
                         isTesting = false
                     }
@@ -149,6 +147,12 @@ struct SettingsView: View {
                         .foregroundStyle(connectionStatus.hasPrefix("●") ? .green : .red)
                         .lineLimit(1)
                 }
+            }
+
+            if credentialSaveFailed {
+                Text("Keychain save failed. These credentials are available for this session.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Spacer()
