@@ -32,7 +32,9 @@ struct ReprocessIdentityTests {
         let oppositeDuration = ReprocessIdentity(databaseID: 43, title: track.title,
                                                  artist: track.artist, album: track.album, duration: 119)
         precondition(oppositeDuration.uniqueSource(in: [good])?.id == good.id)
-        precondition(ReprocessIdentity.singlyClaimedSourceIDs([good.id, good.id]).isEmpty)
-        print("Passed 7 reprocess identity checks")
+        let catalog = [track.matchKey[0]: [good]]
+        precondition(ReprocessIdentity.verifiedSources(for: [track], byTitle: catalog)[track] == good.id)
+        precondition(ReprocessIdentity.verifiedSources(for: [track, oppositeDuration], byTitle: catalog).isEmpty)
+        print("Passed 8 reprocess identity checks")
     }
 }

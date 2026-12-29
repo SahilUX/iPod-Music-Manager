@@ -88,8 +88,25 @@ struct ReprocessIdentity: Codable, Hashable {
         }
     }
 
-    static func singlyClaimedSourceIDs(_ ids: [String]) -> Set<String> {
-        Set(Dictionary(grouping: ids, by: { $0 }).filter { $0.value.count == 1 }.keys)
+    static func verifiedSources(for identities: [Self], byTitle: [String: [NavidromeTrack]]) -> [Self: String] {
+        let groups = Dictionary(grouping: identities, by: \.matchKey)
+        let claims = identities.compactMap { identity -> (identity: Self, source: String)? in
+            guard let title = identity.matchKey.first,
+                  let song = identity.uniqueSource(in: byTitle[title] ?? []) else { return nil }
+            return (identity, song.id)
+        }
+        let bySource = Dictionary(grouping: claims, by: \.source)
+        var verified: [Self: String] = [:]
+        for claim in claims where bySource[claim.source]?.count == 1 {
+            let identity = claim.identity
+            let competingTracks = (groups[identity.matchKey] ?? []).filter {
+                abs(Double($0.duration) - Double(identity.duration)) <= 1
+            }
+            if competingTracks.count == 1 {
+                verified[identity] = claim.source
+            }
+        }
+        return verified
     }
 
     func uniqueSource(in candidates: [NavidromeTrack]) -> NavidromeTrack? {

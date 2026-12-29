@@ -59,36 +59,26 @@ final class LibraryReprocessor: ObservableObject {
             scanSummary = "Couldn’t verify Navidrome sources."
             return
         }
-        let byIdentity = Dictionary(grouping: tracks, by: { $0.identity.matchKey })
+        let sources = ReprocessIdentity.verifiedSources(for: tracks.map(\.identity), byTitle: byTitle)
         var eligible = 0
-        var candidates: [(record: ImportRecord, sourceID: String)] = []
         for t in tracks {
             guard let fmt = Self.inferFormat(kind: t.kind) else { continue }
             eligible += 1
             let identity = t.identity
-            let localMatches = (byIdentity[identity.matchKey] ?? []).filter {
-                abs(Double($0.duration) - Double(identity.duration)) <= 1
-            }
-            guard localMatches.count == 1,
-                  let title = identity.matchKey.first,
-                  let song = identity.uniqueSource(in: byTitle[title] ?? []) else {
-                continue
-            }
+            guard let sourceID = sources[identity] else { continue }
 
-            candidates.append((ImportRecord(
+            scannedRecords.append(ImportRecord(
                 title: t.title,
                 artist: t.artist,
-                source: .navidrome(id: song.id),
+                source: .navidrome(id: sourceID),
                 libraryIdentity: identity,
                 format: fmt.rawValue,
                 quality: Self.inferQuality(bitRate: t.bitRate).rawValue,
                 embedAlbumArt: t.hasArtwork,
                 importedAt: Date()
-            ), song.id))
+            ))
         }
 
-        let unique = ReprocessIdentity.singlyClaimedSourceIDs(candidates.map(\.sourceID))
-        scannedRecords = candidates.filter { unique.contains($0.sourceID) }.map(\.record)
         scannedAccount = account
         let matched = scannedRecords.count
         let unsourceable = eligible - matched
@@ -182,22 +172,21 @@ final class LibraryReprocessor: ObservableObject {
             lastSummary = "Scan again after changing the Navidrome connection."
             return
         }
-        let currentIdentities = Set(current.map(\.identity))
         let existingIDs = Set(current.map(\.databaseID))
         guard let byTitle = try? await serverTracksByTitle(account: account) else {
             lastSummary = "Couldn’t verify Navidrome sources. Try again after reconnecting."
             return
         }
 
+        let sources = ReprocessIdentity.verifiedSources(for: current.map(\.identity), byTitle: byTitle)
         var reconverted = 0, artUpdated = 0, skipped = 0, failed = 0
 
         for (i, record) in targets.enumerated() {
             progress = Double(i) / Double(targets.count)
             statusText = "\(record.title) — \(record.artist)"
-            guard currentAccount == account, let identity = record.libraryIdentity, currentIdentities.contains(identity),
+            guard currentAccount == account, let identity = record.libraryIdentity,
                   case .navidrome(let sourceID) = record.source,
-                  let title = identity.matchKey.first,
-                  identity.uniqueSource(in: byTitle[title] ?? [])?.id == sourceID else {
+                  sources[identity] == sourceID else {
                 skipped += 1
                 continue
             }
