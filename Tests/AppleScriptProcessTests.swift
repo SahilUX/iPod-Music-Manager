@@ -3,6 +3,10 @@ import Foundation
 @main
 struct AppleScriptProcessTests {
     static func main() async throws {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) {
+            FileHandle.standardError.write(Data("Process test timed out\n".utf8))
+            exit(1)
+        }
         let shell = URL(fileURLWithPath: "/bin/sh")
         let payload = "head -c 262144 /dev/zero"
         let output = try await AppleMusicService.runScript(
