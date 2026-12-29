@@ -81,6 +81,8 @@ Prefer **non-destructive AppleScript checks** for Apple Music behavior: match by
 ```sh
 swiftc -o /tmp/apple-script-tests iPodMusicManager/Models/ImportRecord.swift iPodMusicManager/Services/AppleMusicService.swift Tests/AppleScriptProcessTests.swift
 /tmp/apple-script-tests
+swiftc -o /tmp/conversion-tests iPodMusicManager/Services/ConversionPipeline.swift Tests/ConversionProcessTests.swift
+/tmp/conversion-tests
 ```
 
 ## Persistence
