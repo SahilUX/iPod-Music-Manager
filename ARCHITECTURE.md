@@ -76,7 +76,14 @@ SwiftUI app wired in `App/iPodMusicManagerApp.swift`, which constructs the share
 
 ## Verifying changes
 
-Prefer **non-destructive AppleScript checks** for Apple Music behavior: match by database ID, verify by library-count delta or new-ID presence, and always clean up test tracks/playlists. When testing conversions, run the exact `ffmpeg`/`afconvert` commands the pipeline issues and `ffprobe` the output. There is no unit-test suite; verification is manual/scripted.
+Prefer **non-destructive AppleScript checks** for Apple Music behavior: match by database ID, verify by library-count delta or new-ID presence, and always clean up test tracks/playlists. When testing conversions, run the exact `ffmpeg`/`afconvert` commands the pipeline issues and `ffprobe` the output. The standalone process regression checks run without launching the app or sending Apple Events.
+
+```sh
+swiftc -o /tmp/apple-script-tests iPodMusicManager/Models/ImportRecord.swift iPodMusicManager/Services/AppleMusicService.swift Tests/AppleScriptProcessTests.swift
+/tmp/apple-script-tests
+swiftc -o /tmp/conversion-tests iPodMusicManager/Services/ConversionPipeline.swift Tests/ConversionProcessTests.swift
+/tmp/conversion-tests
+```
 
 ## Persistence
 
