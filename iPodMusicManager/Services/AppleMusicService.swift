@@ -248,38 +248,52 @@ final class AppleMusicService {
     }
 
     private func osascript(_ script: String) async throws {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            p.arguments = ["-e", script]
-            let errPipe = Pipe()
-            p.standardError = errPipe
-            p.terminationHandler = { proc in
-                if proc.terminationStatus == 0 {
-                    cont.resume()
-                } else {
-                    let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "AppleScript error"
-                    cont.resume(throwing: AppleMusicError.scriptFailed(msg.trimmingCharacters(in: .whitespacesAndNewlines)))
-                }
-            }
-            do { try p.run() } catch { cont.resume(throwing: error) }
-        }
+        _ = try await osascriptResult(script)
     }
 
     private func osascriptResult(_ script: String) async throws -> String {
-        try await withCheckedThrowingContinuation { cont in
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            p.arguments = ["-e", script]
-            let outPipe = Pipe()
-            p.standardOutput = outPipe
-            p.terminationHandler = { _ in
-                let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-                cont.resume(returning: String(data: data, encoding: .utf8) ?? "")
+        try await Self.runScript(
+            executable: URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e", script]
+        )
+    }
+
+    static func runScript(executable: URL, arguments: [String]) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = executable
+                process.arguments = arguments
+                let output = Pipe()
+                let errors = Pipe()
+                process.standardOutput = output
+                process.standardError = errors
+                do {
+                    try process.run()
+                    let diagnostics = DispatchGroup()
+                    let diagnosticData = PipeContents()
+                    DispatchQueue.global(qos: .userInitiated).async(group: diagnostics) {
+                        diagnosticData.data = errors.fileHandleForReading.readDataToEndOfFile()
+                    }
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    diagnostics.wait()
+                    process.waitUntilExit()
+                    guard process.terminationStatus == 0 else {
+                        let message = String(decoding: diagnosticData.data, as: UTF8.self)
+                        throw AppleMusicError.scriptFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    continuation.resume(returning: String(data: data, encoding: .utf8) ?? "")
+                } catch {
+                    continuation.resume(throwing: error)
+                }
             }
-            try? p.run()
         }
     }
+
+}
+
+// The dispatch group joins the sole writer before its result is read.
+private final class PipeContents: @unchecked Sendable {
+    var data = Data()
 }
 
 enum AppleMusicError: LocalizedError {
