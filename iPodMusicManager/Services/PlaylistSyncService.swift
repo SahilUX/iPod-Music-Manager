@@ -136,7 +136,8 @@ final class PlaylistSyncService: ObservableObject {
                              added: toEnqueue.count + addedToPlaylist, removed: removedIds.count)
             }
         } catch {
-            print("PlaylistSync error for \(links[idx].navidromePlaylistName): \(error)")
+            // Interpolating a URLError prints the request URL, which carries the auth token.
+            print("PlaylistSync error for \(links[idx].navidromePlaylistName): \(error.localizedDescription)")
         }
     }
 

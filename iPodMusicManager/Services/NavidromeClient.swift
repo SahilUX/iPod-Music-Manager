@@ -21,6 +21,9 @@ final class NavidromeClient: ObservableObject {
 
     private let credentials: CredentialStore
 
+    // Views compare cover URLs on every redraw, so artwork needs one salt per session.
+    private let coverArtSalt = NavidromeClient.makeSalt()
+
     init(credentials: CredentialStore = CredentialStore()) {
         self.credentials = credentials
     }
@@ -130,7 +133,7 @@ final class NavidromeClient: ObservableObject {
     }
 
     func coverArtURL(id: String, size: Int = 256) -> URL? {
-        buildURL(endpoint: "getCoverArt", params: ["id": id, "size": "\(size)"])
+        buildURL(endpoint: "getCoverArt", params: ["id": id, "size": "\(size)"], salt: coverArtSalt)
     }
 
     // MARK: - Private
@@ -153,10 +156,14 @@ final class NavidromeClient: ObservableObject {
         }
     }
 
-    func buildURL(endpoint: String, params: [String: String] = [:]) -> URL? {
+    private static func makeSalt() -> String {
+        UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    func buildURL(endpoint: String, params: [String: String] = [:], salt: String? = nil) -> URL? {
         guard !baseURL.isEmpty else { return nil }
         var components = URLComponents(string: "\(baseURL)/rest/\(endpoint).view")
-        let salt = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let salt = salt ?? Self.makeSalt()
         let token = Insecure.MD5.hash(data: Data((password + salt).utf8))
             .map { String(format: "%02x", $0) }.joined()
         var items: [URLQueryItem] = [
@@ -167,7 +174,7 @@ final class NavidromeClient: ObservableObject {
             .init(name: "c", value: clientName),
             .init(name: "f", value: "json")
         ]
-        params.forEach { items.append(.init(name: $0.key, value: $0.value)) }
+        params.sorted { $0.key < $1.key }.forEach { items.append(.init(name: $0.key, value: $0.value)) }
         components?.queryItems = items
         return components?.url
     }
@@ -207,18 +214,25 @@ enum NavidromeError: LocalizedError {
 struct CredentialStore {
     let defaults: UserDefaults
     let keychain: any PasswordStorage
+    private let requestCache: URLCache
     private let legacyKey = "navidrome_pass"
 
     init(defaults: UserDefaults = UserDefaults(suiteName: "com.sahil.iPodMusicManager") ?? .standard,
-         keychain: any PasswordStorage = KeychainPasswordStorage()) {
+         keychain: any PasswordStorage = KeychainPasswordStorage(),
+         requestCache: URLCache = .shared) {
         self.defaults = defaults
         self.keychain = keychain
+        self.requestCache = requestCache
     }
 
     func savePassword(_ password: String, url: String, username: String) -> Bool {
         let account = "\(url.utf8.count):\(url)\(username)"
         guard keychain.write(password, account: account), keychain.read(account: account) == password else { return false }
-        defaults.removeObject(forKey: legacyKey)
+        if defaults.object(forKey: legacyKey) != nil {
+            defaults.removeObject(forKey: legacyKey)
+            // Request URLs cached by older versions contain the plain password.
+            requestCache.removeAllCachedResponses()
+        }
         return true
     }
 

@@ -111,7 +111,7 @@ iPod Music Manager is a native macOS application that bridges a Navidrome self-h
 | Performance | Library of 10,000 tracks loads within 5 seconds on LAN |
 | Performance | Conversion of a 5-minute FLAC completes within 30 seconds |
 | Reliability | App recovers gracefully from network interruption mid-download |
-| Security | Passwords stored in Keychain and requests authenticated with salted tokens |
+| Security | Passwords stored in Keychain, never logged. Requests authenticated with salted tokens |
 | Compatibility | macOS 13 Ventura and later |
 | Disk safety | No temp file survives a completed job (success or failure) |
 | Accessibility | VoiceOver labels on all interactive elements |

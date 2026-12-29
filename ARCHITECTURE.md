@@ -82,7 +82,7 @@ Prefer **non-destructive AppleScript checks** for Apple Music behavior: match by
 
 - Playlist links: `UserDefaults` key `com.sahil.ipm.playlistLinks` (JSON, `PlaylistLink` has backward-compat `init(from:)`).
 - Import records: `UserDefaults` key `com.sahil.ipm.importRecords`.
-- Credentials: `UserDefaults` suite `com.sahil.iPodMusicManager`.
+- Navidrome URL and username: `UserDefaults` suite `com.sahil.iPodMusicManager`. Password: Keychain service `com.sahil.iPodMusicManager`.
 
 ## Known limitations
 

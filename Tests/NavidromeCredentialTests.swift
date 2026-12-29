@@ -13,6 +13,11 @@ private final class MemoryKeychain: PasswordStorage {
     }
 }
 
+private final class RecordingCache: URLCache {
+    var clears = 0
+    override func removeAllCachedResponses() { clears += 1 }
+}
+
 @main
 struct NavidromeCredentialTests {
     @MainActor
@@ -21,7 +26,8 @@ struct NavidromeCredentialTests {
         guard let preferences = UserDefaults(suiteName: suite) else { fatalError("Test preferences unavailable") }
         defer { preferences.removePersistentDomain(forName: suite) }
         let keychain = MemoryKeychain()
-        let store = CredentialStore(defaults: preferences, keychain: keychain)
+        let cache = RecordingCache(memoryCapacity: 0, diskCapacity: 0)
+        let store = CredentialStore(defaults: preferences, keychain: keychain, requestCache: cache)
         preferences.set("fake-legacy", forKey: "navidrome_pass")
         precondition(store.loadPassword(url: "http://localhost:4533/test", username: "stub") == "fake-legacy")
         precondition(preferences.string(forKey: "navidrome_pass") == "fake-legacy")
@@ -29,9 +35,11 @@ struct NavidromeCredentialTests {
         keychain.readable = false
         precondition(store.loadPassword(url: "http://localhost:4533/test", username: "stub") == "fake-legacy")
         precondition(preferences.string(forKey: "navidrome_pass") == "fake-legacy")
+        precondition(cache.clears == 0)
         keychain.readable = true
         precondition(store.loadPassword(url: "http://localhost:4533/test", username: "stub") == "fake-legacy")
         precondition(preferences.string(forKey: "navidrome_pass") == nil)
+        precondition(cache.clears == 1)
 
         let client = NavidromeClient(credentials: store)
         precondition(client.configure(url: "http://localhost:4533/test/", username: "stub", password: "fake-new"))
@@ -54,6 +62,7 @@ struct NavidromeCredentialTests {
             return salt
         }
         precondition(Set(salts).count == 3)
-        print("Passed migration, failed write and read-back, reload, and three request URL checks")
+        precondition(restored.coverArtURL(id: "art") == restored.coverArtURL(id: "art"))
+        print("Passed migration, failed write and read-back, reload, request URL, stable cover URL and cache checks")
     }
 }
