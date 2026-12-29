@@ -8,6 +8,12 @@ struct LibraryTrackInfo {
     let kind: String        // e.g. "AAC audio file", "Apple Lossless audio file", "MPEG audio file"
     let bitRate: Int        // kbps (0 if unknown)
     let hasArtwork: Bool
+    let album: String
+    let duration: Int
+
+    var identity: ReprocessIdentity {
+        ReprocessIdentity(databaseID: databaseID, title: title, artist: artist, album: album, duration: duration)
+    }
 }
 
 final class AppleMusicService {
@@ -118,44 +124,19 @@ final class AppleMusicService {
         """)
     }
 
-    /// Database IDs of library tracks matching (title, artist). Captured before a
-    /// replace so the *old* track can be deleted by ID without touching the new one.
-    func trackDatabaseIDs(title: String, artist: String) async -> [Int] {
-        let result = try? await osascriptResult("""
-        tell application "Music"
-            set out to ""
-            repeat with t in (tracks of library playlist 1 whose name is "\(escaped(title))" and artist is "\(escaped(artist))")
-                set out to out & (database ID of t) & linefeed
-            end repeat
-            return out
-        end tell
-        """)
-        return (result ?? "")
-            .split(separator: "\n")
-            .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-    }
-
-    /// Deletes a single library track by its database ID.
-    func deleteTrackByDatabaseID(_ databaseID: Int) async throws {
-        try await osascript("""
-        tell application "Music"
-            set matches to (tracks of library playlist 1 whose database ID is \(databaseID))
-            repeat with t in matches
-                delete t
-            end repeat
-        end tell
-        """)
+    func deleteTrack(matching identity: ReprocessIdentity) async throws {
+        try await osascript(verifiedMutation(identity, command: "delete t"))
     }
 
     /// Names of user playlists that currently contain the track — captured before a
     /// replace so membership can be restored afterward.
-    func playlistsContaining(title: String, artist: String) async -> [String] {
+    func playlistsContaining(databaseID: Int) async -> [String] {
         let result = try? await osascriptResult("""
         tell application "Music"
             set out to ""
             repeat with p in user playlists
                 try
-                    if (count of (tracks of p whose name is "\(escaped(title))" and artist is "\(escaped(artist))")) > 0 then
+                    if (count of (tracks of p whose database ID is \(databaseID))) > 0 then
                         set out to out & (name of p) & linefeed
                     end if
                 end try
@@ -170,33 +151,39 @@ final class AppleMusicService {
     }
 
     /// Sets cover art on an existing library track from raw image data.
-    func setArtwork(title: String, artist: String, imageData: Data) async throws {
+    func setArtwork(matching identity: ReprocessIdentity, imageData: Data) async throws {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(UUID().uuidString).artwork")
         try imageData.write(to: tmp)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        try await osascript("""
-        tell application "Music"
-            set matches to (tracks of library playlist 1 whose name is "\(escaped(title))" and artist is "\(escaped(artist))")
-            if (count of matches) > 0 then
-                set t to item 1 of matches
-                set data of artwork 1 of t to (read (POSIX file "\(escaped(tmp.path))") as picture)
-            end if
-        end tell
-        """)
+        try await osascript(verifiedMutation(identity, command:
+            """
+            set data of artwork 1 of t to (read (POSIX file "\(escaped(tmp.path))") as picture)
+            """
+        ))
     }
 
-    /// Removes any cover art from an existing library track.
-    func removeArtwork(title: String, artist: String) async throws {
-        try await osascript("""
+    func removeArtwork(matching identity: ReprocessIdentity) async throws {
+        try await osascript(verifiedMutation(identity, command:
+            "if (count of artworks of t) > 0 then delete artwork 1 of t"
+        ))
+    }
+
+    private func verifiedMutation(_ identity: ReprocessIdentity, command: String) -> String {
+        """
         tell application "Music"
-            set matches to (tracks of library playlist 1 whose name is "\(escaped(title))" and artist is "\(escaped(artist))")
-            if (count of matches) > 0 then
-                set t to item 1 of matches
-                if (count of artworks of t) > 0 then delete artwork 1 of t
-            end if
+            set matches to (tracks of library playlist 1 whose database ID is \(identity.databaseID))
+            if (count of matches) is not 1 then error "Track is no longer available"
+            set t to item 1 of matches
+            considering case, diacriticals, punctuation, white space and hyphens
+                if name of t is not "\(escaped(identity.title))" then error "Track title changed"
+                if artist of t is not "\(escaped(identity.artist))" then error "Track artist changed"
+                if album of t is not "\(escaped(identity.album))" then error "Track album changed"
+            end considering
+            if (round (duration of t)) is not \(identity.duration) then error "Track duration changed"
+            \(command)
         end tell
-        """)
+        """
     }
 
     /// Reads every library track's title/artist/kind/bitrate/artwork state in one pass.
@@ -204,12 +191,14 @@ final class AppleMusicService {
     /// containing tabs or other punctuation parse cleanly. Returns nil if the library
     /// couldn't be read (vs. an empty array for a genuinely empty library) — the leading
     /// "OK" marker tells the two apart so callers never mistake a read error for "empty".
-    func allLibraryTracks() async -> [LibraryTrackInfo]? {
+    func allLibraryTracks(databaseID: Int? = nil) async -> [LibraryTrackInfo]? {
+        let selector = databaseID.map { "tracks of library playlist 1 whose database ID is \($0)" }
+            ?? "every track of library playlist 1"
         let result = try? await osascriptResult("""
         tell application "Music"
             set fs to (ASCII character 30)
             set out to "OK" & linefeed
-            repeat with t in (every track of library playlist 1)
+            repeat with t in (\(selector))
                 set hasArt to "0"
                 try
                     if (count of artworks of t) > 0 then set hasArt to "1"
@@ -218,7 +207,9 @@ final class AppleMusicService {
                 try
                     set br to (bit rate of t)
                 end try
-                set out to out & (database ID of t) & fs & (name of t) & fs & (artist of t) & fs & (kind of t) & fs & (br as text) & fs & hasArt & linefeed
+                try
+                    set out to out & (database ID of t) & fs & (name of t) & fs & (artist of t) & fs & (kind of t) & fs & (br as text) & fs & hasArt & fs & (album of t) & fs & ((round (duration of t)) as text) & linefeed
+                end try
             end repeat
             return out
         end tell
@@ -232,10 +223,10 @@ final class AppleMusicService {
         return lines.compactMap { line in
             guard !line.isEmpty else { return nil }
             let f = line.split(separator: sep, omittingEmptySubsequences: false).map(String.init)
-            guard f.count >= 6 else { return nil }
+            guard f.count == 8 else { return nil }
             return LibraryTrackInfo(
                 databaseID: Int(f[0]) ?? 0, title: f[1], artist: f[2], kind: f[3],
-                bitRate: Int(f[4]) ?? 0, hasArtwork: f[5] == "1"
+                bitRate: Int(f[4]) ?? 0, hasArtwork: f[5] == "1", album: f[6], duration: Int(f[7]) ?? 0
             )
         }
     }

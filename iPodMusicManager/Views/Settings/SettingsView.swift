@@ -30,6 +30,7 @@ struct SettingsView: View {
     @State private var serverURL = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var confirmReprocess = false
     @State private var connectionStatus = ""
     @State private var isTesting = false
     @State private var ffmpegStatus = ""
@@ -270,6 +271,9 @@ struct SettingsView: View {
         let outdated = reprocessor.outdatedCount(
             format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt
         )
+        let replacements = reprocessor.replacementCount(
+            format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt
+        )
         return VStack(alignment: .leading, spacing: 4) {
             Text("Existing Library")
                 .font(.subheadline).fontWeight(.semibold).foregroundStyle(.secondary)
@@ -296,10 +300,10 @@ struct SettingsView: View {
                         .controlSize(.small)
 
                         Button(outdated > 0 ? "Re-process \(outdated) Track\(outdated == 1 ? "" : "s")" : "Re-process Library") {
-                            Task {
-                                await reprocessor.reprocessAll(
-                                    format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt
-                                )
+                            if replacements > 0 {
+                                confirmReprocess = true
+                            } else {
+                                runReprocess()
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -324,6 +328,18 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(NSColor.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .alert("Replace \(replacements) tracks?", isPresented: $confirmReprocess) {
+            Button("Cancel", role: .cancel) {}
+            Button("Replace Tracks", role: .destructive) { runReprocess() }
+        } message: {
+            Text("Replacing tracks can lose play counts, ratings, and date added. Tracks that can’t be verified will be skipped.")
+        }
+    }
+
+    private func runReprocess() {
+        Task {
+            await reprocessor.reprocessAll(format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt)
         }
     }
 
