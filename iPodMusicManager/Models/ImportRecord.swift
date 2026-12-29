@@ -11,6 +11,7 @@ struct ImportRecord: Codable, Identifiable, Hashable {
     let title: String
     let artist: String
     var source: Source
+    var libraryIdentity: ReprocessIdentity?
 
     // Settings the file was produced with — compared against current settings to
     // decide whether a track is out of date.
@@ -21,7 +22,7 @@ struct ImportRecord: Codable, Identifiable, Hashable {
     var importedAt: Date
 
     /// Stable identity: a track is one logical (title, artist) pair in the library.
-    var id: String { ImportRecord.key(title: title, artist: artist) }
+    var id: String { libraryIdentity.map { "music:\($0.databaseID)" } ?? ImportRecord.key(title: title, artist: artist) }
 
     /// Uses the shared tolerant matcher so records, scanning, and self-heal all identify
     /// a track the same way Navidrome and the file's embedded tags can be reconciled.
@@ -68,9 +69,57 @@ enum TrackMatch {
 
     /// Keeps alphanumerics + spaces, collapses runs of whitespace, trims.
     private static func collapse(_ s: String) -> String {
-        s.replacingOccurrences(of: "[^a-z0-9 ]", with: "", options: [.regularExpression])
+        s.replacingOccurrences(of: "[^\\p{L}\\p{M}\\p{N} ]", with: "", options: [.regularExpression])
             .replacingOccurrences(of: "\\s+", with: " ", options: [.regularExpression])
             .trimmingCharacters(in: .whitespaces)
+    }
+}
+
+struct ReprocessIdentity: Codable, Hashable {
+    let databaseID: Int
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Int
+
+    var matchKey: [String] {
+        [title, artist, album].map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+    }
+
+    static func verifiedSources(for identities: [Self], byTitle: [String: [NavidromeTrack]]) -> [Self: String] {
+        let groups = Dictionary(grouping: identities, by: \.matchKey)
+        let claims = identities.compactMap { identity -> (identity: Self, source: String)? in
+            guard let title = identity.matchKey.first,
+                  let song = identity.uniqueSource(in: byTitle[title] ?? []) else { return nil }
+            return (identity, song.id)
+        }
+        let bySource = Dictionary(grouping: claims, by: \.source)
+        var verified: [Self: String] = [:]
+        for claim in claims where bySource[claim.source]?.count == 1 {
+            let identity = claim.identity
+            let competingTracks = (groups[identity.matchKey] ?? []).filter {
+                abs(Double($0.duration) - Double(identity.duration)) <= 1
+            }
+            if competingTracks.count == 1 {
+                verified[identity] = claim.source
+            }
+        }
+        return verified
+    }
+
+    func uniqueSource(in candidates: [NavidromeTrack]) -> NavidromeTrack? {
+        guard databaseID > 0, duration > 0, matchKey.allSatisfy({ !$0.isEmpty }) else { return nil }
+        let matching = candidates.filter { song in
+            guard let duration = song.duration, duration > 0,
+                  abs(Double(duration) - Double(self.duration)) <= 1 else { return false }
+            return ReprocessIdentity(databaseID: 0, title: song.title,
+                                     artist: song.artist ?? "", album: song.album ?? "",
+                                     duration: duration).matchKey == matchKey
+        }
+        guard matching.count == 1, matching[0].suffix?.lowercased() == "flac" else { return nil }
+        return matching[0]
     }
 }
 
@@ -85,7 +134,10 @@ final class ImportRecordStore: ObservableObject {
     init() { load() }
 
     /// Insert or replace the record for a (title, artist) pair.
-    func upsert(_ record: ImportRecord) {
+    func upsert(_ record: ImportRecord, replacing previousID: String? = nil) {
+        if let previousID, previousID != record.id {
+            records.removeAll { $0.id == previousID }
+        }
         if let idx = records.firstIndex(where: { $0.id == record.id }) {
             records[idx] = record
         } else {

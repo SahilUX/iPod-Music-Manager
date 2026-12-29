@@ -34,6 +34,7 @@ struct SettingsView: View {
     @State private var connectionStatus = ""
     @State private var isTesting = false
     @State private var ffmpegStatus = ""
+    @State private var confirmReprocess = false
     @State private var activeTab: SettingsTab = .navidrome
     @AppStorage("preferredAppIcon") private var preferredIconRaw: String = AppIconChoice.waveform.rawValue
     @AppStorage("embedAlbumArt") private var embedAlbumArt: Bool = true
@@ -283,6 +284,9 @@ struct SettingsView: View {
         let outdated = reprocessor.outdatedCount(
             format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt
         )
+        let replacements = reprocessor.replacementCount(
+            format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt
+        )
         return VStack(alignment: .leading, spacing: 4) {
             Text("Existing Library")
                 .font(.subheadline).fontWeight(.semibold).foregroundStyle(.secondary)
@@ -309,10 +313,10 @@ struct SettingsView: View {
                         .controlSize(.small)
 
                         Button(outdated > 0 ? "Re-process \(outdated) Track\(outdated == 1 ? "" : "s")" : "Re-process Library") {
-                            Task {
-                                await reprocessor.reprocessAll(
-                                    format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt
-                                )
+                            if replacements > 0 {
+                                confirmReprocess = true
+                            } else {
+                                runReprocess()
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -322,7 +326,7 @@ struct SettingsView: View {
 
                     if let summary = reprocessor.lastSummary {
                         Text(summary)
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(5)
                     } else if let scan = reprocessor.scanSummary {
                         Text(outdated > 0 ? "\(scan) — \(outdated) differ from current settings."
                                           : "\(scan) All match the current settings.")
@@ -337,6 +341,18 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(NSColor.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .alert("Replace \(replacements) tracks?", isPresented: $confirmReprocess) {
+            Button("Cancel", role: .cancel) {}
+            Button("Replace Tracks", role: .destructive) { runReprocess() }
+        } message: {
+            Text("Replacing tracks can lose playlist memberships, play counts, ratings, and date added. Tracks that can’t be verified will be skipped.")
+        }
+    }
+
+    private func runReprocess() {
+        Task {
+            await reprocessor.reprocessAll(format: outputFormat, quality: outputQuality, embedArt: embedAlbumArt)
         }
     }
 
