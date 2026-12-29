@@ -184,7 +184,7 @@ Queue panel slides in automatically when first item is added.
 - Toggle: "Send notification on batch complete"
 
 ### Navidrome Tab
-- URL, username, password (Keychain-backed)
+- URL and username in preferences, password in Keychain, and a warning for HTTP connections
 - Test Connection button
 - Library cache: "Last synced 2 min ago · [ Refresh Now ]"
 

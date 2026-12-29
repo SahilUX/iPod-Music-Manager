@@ -35,7 +35,7 @@ open "/Applications/iPod Music Manager.app"
 
 SwiftUI app wired in `App/iPodMusicManagerApp.swift`, which constructs the shared objects and injects them as `@EnvironmentObject`s:
 
-- `NavidromeClient` (Services) — Subsonic REST API: browse, download FLAC, cover-art URLs. Credentials in `CredentialStore` (UserDefaults-backed; aliased `KeychainHelper`).
+- `NavidromeClient` (Services) — Subsonic REST API: browse, download FLAC, cover-art URLs. Passwords are stored in the macOS Keychain. The URL and username are stored in UserDefaults. A legacy password is removed from UserDefaults after a verified Keychain write. Requests use Subsonic salted tokens, including cover art and downloads.
 - `QueueViewModel` (ViewModels) — the import queue. Downloads → converts → imports → records.
 - `LibraryViewModel` (ViewModels) — library browsing state.
 - `PlaylistSyncService` (Services) — linked-playlist sync with timers.
@@ -89,7 +89,7 @@ swiftc -o /tmp/conversion-tests iPodMusicManager/Services/ConversionPipeline.swi
 
 - Playlist links: `UserDefaults` key `com.sahil.ipm.playlistLinks` (JSON, `PlaylistLink` has backward-compat `init(from:)`).
 - Import records: `UserDefaults` key `com.sahil.ipm.importRecords`.
-- Credentials: `UserDefaults` suite `com.sahil.iPodMusicManager`.
+- Navidrome URL and username: `UserDefaults` suite `com.sahil.iPodMusicManager`. Password: Keychain service `com.sahil.iPodMusicManager`.
 
 ## Known limitations
 
