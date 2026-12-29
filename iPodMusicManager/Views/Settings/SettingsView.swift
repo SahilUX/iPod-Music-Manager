@@ -114,9 +114,15 @@ struct SettingsView: View {
             .background(Color(NSColor.controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8))
 
+            if URLComponents(string: serverURL)?.scheme?.lowercased() == "http" {
+                Text("HTTP is unencrypted. Use HTTPS to protect your connection.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             HStack(spacing: 12) {
                 Button("Save & Test") {
-                    navidrome.configure(url: serverURL, username: username, password: password)
+                    let saved = navidrome.configure(url: serverURL, username: username, password: password)
                     isTesting = true
                     connectionStatus = "Testing…"
                     Task {
@@ -125,6 +131,9 @@ struct SettingsView: View {
                             connectionStatus = "● Connected — Navidrome \(navidrome.serverVersion ?? "")"
                         } catch {
                             connectionStatus = "✗ \(error.localizedDescription)"
+                        }
+                        if !saved {
+                            connectionStatus = "Keychain save failed. Credentials are available for this session."
                         }
                         isTesting = false
                     }

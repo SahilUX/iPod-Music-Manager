@@ -55,7 +55,7 @@ iPod Music Manager is a native macOS application that bridges a Navidrome self-h
 ### 3.1 Server Connection
 
 - **FR-01:** App presents a settings panel for Navidrome URL, username, and password.
-- **FR-02:** Credentials stored in macOS Keychain, not UserDefaults.
+- **FR-02:** Passwords stored in macOS Keychain. URL and username stored in UserDefaults.
 - **FR-03:** App performs a `ping` call to Navidrome on first launch and on manual reconnect.
 - **FR-04:** Connection status shown persistently in the toolbar (green dot = connected, red = unreachable).
 - **FR-05:** App supports both HTTP and HTTPS endpoints.
@@ -111,7 +111,7 @@ iPod Music Manager is a native macOS application that bridges a Navidrome self-h
 | Performance | Library of 10,000 tracks loads within 5 seconds on LAN |
 | Performance | Conversion of a 5-minute FLAC completes within 30 seconds |
 | Reliability | App recovers gracefully from network interruption mid-download |
-| Security | Credentials stored in Keychain, never logged |
+| Security | Passwords stored in Keychain and requests authenticated with salted tokens |
 | Compatibility | macOS 13 Ventura and later |
 | Disk safety | No temp file survives a completed job (success or failure) |
 | Accessibility | VoiceOver labels on all interactive elements |
@@ -157,7 +157,7 @@ iPod Music Manager is a native macOS application that bridges a Navidrome self-h
 | Navidrome API | Subsonic REST API (JSON mode) |
 | Audio Conversion | Process (ffmpeg + afconvert shell calls) |
 | Apple Music Import | MusicKit framework + AppleScript fallback |
-| Credential Storage | Security framework (Keychain) |
+| Credential Storage | Security framework (Keychain) for passwords |
 | Disk Cleanup | FileManager with defer blocks |
 | Notifications | UserNotifications framework |
 

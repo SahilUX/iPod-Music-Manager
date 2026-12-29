@@ -50,7 +50,7 @@ Switch icons in **Settings → General → App Icon**.
 
 1. Download `iPod-Music-Manager-vX.X.zip` from [Releases](../../releases)
 2. Unzip and drag **iPod Music Manager.app** to `/Applications`
-3. Open the app → **Settings (⌘,)** → enter your Navidrome URL + credentials → **Save & Test**
+3. Open the app → **Settings (⌘,)** → enter your Navidrome URL + credentials → **Save & Test**. HTTPS is recommended. HTTP remains available for local servers and sends traffic unencrypted.
 
 ---
 
@@ -125,7 +125,7 @@ See **`ARCHITECTURE.md`** for current architecture, conventions, and gotchas (st
 - **URLSession** async/await — networking
 - **Process** — ffmpeg + afconvert shell invocation
 - **osascript** — Apple Music control via AppleScript
-- **Security framework** — Keychain credential storage
+- **Security framework** — Keychain password storage
 - **UserNotifications** — batch complete + playlist sync notifications
 
 ## License

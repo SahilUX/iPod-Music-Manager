@@ -1,4 +1,6 @@
 import Foundation
+import CryptoKit
+import Security
 
 @MainActor
 final class NavidromeClient: ObservableObject {
@@ -17,19 +19,28 @@ final class NavidromeClient: ObservableObject {
         return d
     }()
 
-    func configure(url: String, username: String, password: String) {
+    private let credentials: CredentialStore
+
+    init(credentials: CredentialStore = CredentialStore()) {
+        self.credentials = credentials
+    }
+
+    @discardableResult
+    func configure(url: String, username: String, password: String) -> Bool {
         self.baseURL = url.hasSuffix("/") ? String(url.dropLast()) : url
         self.username = username
         self.password = password
-        KeychainHelper.save(key: "navidrome_url", value: url)
-        KeychainHelper.save(key: "navidrome_user", value: username)
-        KeychainHelper.save(key: "navidrome_pass", value: password)
+        guard credentials.savePassword(password) else { return false }
+        credentials.defaults.set(url, forKey: "navidrome_url")
+        credentials.defaults.set(username, forKey: "navidrome_user")
+        return true
     }
 
     func loadSavedCredentials() {
-        baseURL = KeychainHelper.load(key: "navidrome_url") ?? ""
-        username = KeychainHelper.load(key: "navidrome_user") ?? ""
-        password = KeychainHelper.load(key: "navidrome_pass") ?? ""
+        let url = credentials.defaults.string(forKey: "navidrome_url") ?? ""
+        baseURL = url.hasSuffix("/") ? String(url.dropLast()) : url
+        username = credentials.defaults.string(forKey: "navidrome_user") ?? ""
+        password = credentials.loadPassword() ?? ""
     }
 
     func ping() async throws {
@@ -145,9 +156,13 @@ final class NavidromeClient: ObservableObject {
     func buildURL(endpoint: String, params: [String: String] = [:]) -> URL? {
         guard !baseURL.isEmpty else { return nil }
         var components = URLComponents(string: "\(baseURL)/rest/\(endpoint).view")
+        let salt = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let token = Insecure.MD5.hash(data: Data((password + salt).utf8))
+            .map { String(format: "%02x", $0) }.joined()
         var items: [URLQueryItem] = [
             .init(name: "u", value: username),
-            .init(name: "p", value: password),
+            .init(name: "t", value: token),
+            .init(name: "s", value: salt),
             .init(name: "v", value: apiVersion),
             .init(name: "c", value: clientName),
             .init(name: "f", value: "json")
@@ -189,19 +204,64 @@ enum NavidromeError: LocalizedError {
     }
 }
 
-// MARK: - Credential storage (UserDefaults — no per-build Keychain prompts)
+struct CredentialStore {
+    let defaults: UserDefaults
+    let keychain: any PasswordStorage
+    private let legacyKey = "navidrome_pass"
 
-enum CredentialStore {
-    private static let suite = UserDefaults(suiteName: "com.sahil.iPodMusicManager") ?? .standard
-
-    static func save(key: String, value: String) {
-        suite.set(value, forKey: key)
+    init(defaults: UserDefaults = UserDefaults(suiteName: "com.sahil.iPodMusicManager") ?? .standard,
+         keychain: any PasswordStorage = KeychainPasswordStorage()) {
+        self.defaults = defaults
+        self.keychain = keychain
     }
 
-    static func load(key: String) -> String? {
-        suite.string(forKey: key)
+    func savePassword(_ password: String) -> Bool {
+        guard keychain.write(password), keychain.read() == password else { return false }
+        defaults.removeObject(forKey: legacyKey)
+        return true
+    }
+
+    func loadPassword() -> String? {
+        if let legacy = defaults.string(forKey: legacyKey) {
+            _ = savePassword(legacy)
+            return legacy
+        }
+        return keychain.read()
     }
 }
 
-// Alias so existing call sites don't need changing
-typealias KeychainHelper = CredentialStore
+protocol PasswordStorage {
+    func read() -> String?
+    func write(_ password: String) -> Bool
+}
+
+struct KeychainPasswordStorage: PasswordStorage {
+    private var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.sahil.iPodMusicManager",
+            kSecAttrAccount as String: "navidrome"
+        ]
+    }
+
+    func read() -> String? {
+        var lookup = query
+        lookup[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    func write(_ password: String) -> Bool {
+        let data = Data(password.utf8)
+        let changes = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            item[kSecValueData as String] = data
+            return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        }
+        return status == errSecSuccess
+    }
+}
