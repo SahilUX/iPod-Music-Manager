@@ -29,6 +29,10 @@ struct ReprocessIdentityTests {
                                      quality: "high", embedAlbumArt: false, importedAt: Date())
         let decoded = try JSONDecoder().decode(ImportRecord.self, from: JSONEncoder().encode(oldRecord))
         precondition(decoded.libraryIdentity == nil)
-        print("Passed 5 reprocess identity checks")
+        let oppositeDuration = ReprocessIdentity(databaseID: 43, title: track.title,
+                                                 artist: track.artist, album: track.album, duration: 119)
+        precondition(oppositeDuration.uniqueSource(in: [good])?.id == good.id)
+        precondition(ReprocessIdentity.singlyClaimedSourceIDs([good.id, good.id]).isEmpty)
+        print("Passed 7 reprocess identity checks")
     }
 }

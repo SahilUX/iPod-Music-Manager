@@ -88,6 +88,10 @@ struct ReprocessIdentity: Codable, Hashable {
         }
     }
 
+    static func singlyClaimedSourceIDs(_ ids: [String]) -> Set<String> {
+        Set(Dictionary(grouping: ids, by: { $0 }).filter { $0.value.count == 1 }.keys)
+    }
+
     func uniqueSource(in candidates: [NavidromeTrack]) -> NavidromeTrack? {
         guard databaseID > 0, duration > 0, matchKey.allSatisfy({ !$0.isEmpty }) else { return nil }
         let matching = candidates.filter { song in
@@ -113,7 +117,10 @@ final class ImportRecordStore: ObservableObject {
     init() { load() }
 
     /// Insert or replace the record for a (title, artist) pair.
-    func upsert(_ record: ImportRecord) {
+    func upsert(_ record: ImportRecord, replacing previousID: String? = nil) {
+        if let previousID, previousID != record.id {
+            records.removeAll { $0.id == previousID }
+        }
         if let idx = records.firstIndex(where: { $0.id == record.id }) {
             records[idx] = record
         } else {

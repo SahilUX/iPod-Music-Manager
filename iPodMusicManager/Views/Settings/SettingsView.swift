@@ -30,10 +30,10 @@ struct SettingsView: View {
     @State private var serverURL = ""
     @State private var username = ""
     @State private var password = ""
-    @State private var confirmReprocess = false
     @State private var connectionStatus = ""
     @State private var isTesting = false
     @State private var ffmpegStatus = ""
+    @State private var confirmReprocess = false
     @State private var activeTab: SettingsTab = .navidrome
     @AppStorage("preferredAppIcon") private var preferredIconRaw: String = AppIconChoice.waveform.rawValue
     @AppStorage("embedAlbumArt") private var embedAlbumArt: Bool = true
@@ -333,7 +333,7 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
             Button("Replace Tracks", role: .destructive) { runReprocess() }
         } message: {
-            Text("Replacing tracks can lose play counts, ratings, and date added. Tracks that can’t be verified will be skipped.")
+            Text("Replacing tracks can lose playlist memberships, play counts, ratings, and date added. Tracks that can’t be verified will be skipped.")
         }
     }
 

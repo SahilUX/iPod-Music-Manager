@@ -207,9 +207,15 @@ final class AppleMusicService {
                 try
                     set br to (bit rate of t)
                 end try
+                set albumName to ""
+                set durationSeconds to 0
                 try
-                    set out to out & (database ID of t) & fs & (name of t) & fs & (artist of t) & fs & (kind of t) & fs & (br as text) & fs & hasArt & fs & (album of t) & fs & ((round (duration of t)) as text) & linefeed
+                    set albumName to (album of t) as text
                 end try
+                try
+                    set durationSeconds to round (duration of t)
+                end try
+                set out to out & (database ID of t) & fs & (name of t) & fs & (artist of t) & fs & (kind of t) & fs & (br as text) & fs & hasArt & fs & albumName & fs & (durationSeconds as text) & linefeed
             end repeat
             return out
         end tell

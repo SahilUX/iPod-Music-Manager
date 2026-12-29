@@ -69,9 +69,9 @@ final class NavidromeClient: ObservableObject {
         return body.playlist?.entry ?? []
     }
 
-    func getAllSongs(count: Int = 500) async throws -> [NavidromeTrack] {
+    func getAllSongs(count: Int = 500, offset: Int = 0) async throws -> [NavidromeTrack] {
         let body = try await fetch(endpoint: "search3", params: [
-            "query": "", "artistCount": "0", "albumCount": "0", "songCount": "\(count)"
+            "query": "", "artistCount": "0", "albumCount": "0", "songCount": "\(count)", "songOffset": "\(offset)"
         ])
         if let err = body.error { throw NavidromeError.apiError(err.message) }
         return body.searchResult3?.song ?? []

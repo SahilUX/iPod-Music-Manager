@@ -13,6 +13,16 @@ final class LibraryReprocessor: ObservableObject {
     private let navidrome: NavidromeClient
     private let pipeline: ConversionPipeline
     private let appleMusic: AppleMusicService
+    private struct ServerAccount: Equatable {
+        let url: String
+        let username: String
+    }
+
+    private var currentAccount: ServerAccount {
+        ServerAccount(url: navidrome.baseURL, username: navidrome.username)
+    }
+
+    private var scannedAccount: ServerAccount?
     private var scannedRecords: [ImportRecord] = []
     private let store: ImportRecordStore
 
@@ -33,6 +43,8 @@ final class LibraryReprocessor: ObservableObject {
         isScanning = true
         scanSummary = nil
         scannedRecords = []
+        scannedAccount = nil
+        let account = currentAccount
         statusText = "Reading Apple Music library…"
         defer { isScanning = false; statusText = "" }
 
@@ -43,12 +55,16 @@ final class LibraryReprocessor: ObservableObject {
         guard !tracks.isEmpty else { scanSummary = "No tracks found in Apple Music."; return }
 
         statusText = "Matching against Navidrome…"
-        let songs = navidrome.isConnected ? (try? await navidrome.getAllSongs(count: 10000)) ?? [] : []
-        let byTitle = Dictionary(grouping: songs) { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        guard let byTitle = try? await serverTracksByTitle(account: account) else {
+            scanSummary = "Couldn’t verify Navidrome sources."
+            return
+        }
         let byIdentity = Dictionary(grouping: tracks, by: { $0.identity.matchKey })
-        var matched = 0, unsourceable = 0
+        var eligible = 0
+        var candidates: [(record: ImportRecord, sourceID: String)] = []
         for t in tracks {
             guard let fmt = Self.inferFormat(kind: t.kind) else { continue }
+            eligible += 1
             let identity = t.identity
             let localMatches = (byIdentity[identity.matchKey] ?? []).filter {
                 abs(Double($0.duration) - Double(identity.duration)) <= 1
@@ -56,11 +72,10 @@ final class LibraryReprocessor: ObservableObject {
             guard localMatches.count == 1,
                   let title = identity.matchKey.first,
                   let song = identity.uniqueSource(in: byTitle[title] ?? []) else {
-                unsourceable += 1
                 continue
             }
 
-            scannedRecords.append(ImportRecord(
+            candidates.append((ImportRecord(
                 title: t.title,
                 artist: t.artist,
                 source: .navidrome(id: song.id),
@@ -69,13 +84,37 @@ final class LibraryReprocessor: ObservableObject {
                 quality: Self.inferQuality(bitRate: t.bitRate).rawValue,
                 embedAlbumArt: t.hasArtwork,
                 importedAt: Date()
-            ))
-            matched += 1
+            ), song.id))
         }
 
+        let unique = ReprocessIdentity.singlyClaimedSourceIDs(candidates.map(\.sourceID))
+        scannedRecords = candidates.filter { unique.contains($0.sourceID) }.map(\.record)
+        scannedAccount = account
+        let matched = scannedRecords.count
+        let unsourceable = eligible - matched
         scanSummary = "\(matched) re-sourceable track\(matched == 1 ? "" : "s") found"
             + (unsourceable > 0 ? ", \(unsourceable) without a source" : "")
             + (navidrome.isConnected ? "." : " (connect Navidrome to match more).")
+    }
+
+    private func serverTracksByTitle(account: ServerAccount) async throws -> [String: [NavidromeTrack]] {
+        guard navidrome.isConnected else { return [:] }
+        var songs: [NavidromeTrack] = []
+        var seen: Set<String> = []
+        while true {
+            let page = try await navidrome.getAllSongs(count: 500, offset: songs.count)
+            guard currentAccount == account else {
+                throw NavidromeError.apiError("Navidrome connection changed while verifying sources")
+            }
+            if page.isEmpty { break }
+            for song in page where !seen.insert(song.id).inserted {
+                throw NavidromeError.apiError("Track listing changed while verifying sources")
+            }
+            songs.append(contentsOf: page)
+        }
+        return Dictionary(grouping: songs) {
+            $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
     }
 
     private static func inferFormat(kind: String) -> OutputFormat? {
@@ -139,17 +178,23 @@ final class LibraryReprocessor: ObservableObject {
             lastSummary = "Couldn’t verify the Apple Music library. Scan again."
             return
         }
+        guard let account = scannedAccount, account == currentAccount else {
+            lastSummary = "Scan again after changing the Navidrome connection."
+            return
+        }
         let currentIdentities = Set(current.map(\.identity))
         let existingIDs = Set(current.map(\.databaseID))
-        let songs = navidrome.isConnected ? (try? await navidrome.getAllSongs(count: 10000)) ?? [] : []
-        let byTitle = Dictionary(grouping: songs) { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        guard let byTitle = try? await serverTracksByTitle(account: account) else {
+            lastSummary = "Couldn’t verify Navidrome sources. Try again after reconnecting."
+            return
+        }
 
         var reconverted = 0, artUpdated = 0, skipped = 0, failed = 0
 
         for (i, record) in targets.enumerated() {
             progress = Double(i) / Double(targets.count)
             statusText = "\(record.title) — \(record.artist)"
-            guard let identity = record.libraryIdentity, currentIdentities.contains(identity),
+            guard currentAccount == account, let identity = record.libraryIdentity, currentIdentities.contains(identity),
                   case .navidrome(let sourceID) = record.source,
                   let title = identity.matchKey.first,
                   identity.uniqueSource(in: byTitle[title] ?? [])?.id == sourceID else {
@@ -161,13 +206,13 @@ final class LibraryReprocessor: ObservableObject {
                 case .upToDate:
                     continue
                 case .artInPlace:
-                    if try await updateArtInPlace(record, identity: identity, embedArt: embedArt) {
+                    if try await updateArtInPlace(record, identity: identity, account: account, embedArt: embedArt) {
                         artUpdated += 1
                     } else {
                         skipped += 1
                     }
                 case .reconvert:
-                    if try await reconvert(record, identity: identity, existingIDs: existingIDs, format: format, quality: quality, embedArt: embedArt) {
+                    if try await reconvert(record, identity: identity, account: account, existingIDs: existingIDs, format: format, quality: quality, embedArt: embedArt) {
                         reconverted += 1
                     } else {
                         skipped += 1
@@ -191,7 +236,7 @@ final class LibraryReprocessor: ObservableObject {
     // MARK: - Album art in place
 
     /// Returns true if art was actually updated; false if it had to be skipped.
-    private func updateArtInPlace(_ record: ImportRecord, identity: ReprocessIdentity, embedArt: Bool) async throws -> Bool {
+    private func updateArtInPlace(_ record: ImportRecord, identity: ReprocessIdentity, account: ServerAccount, embedArt: Bool) async throws -> Bool {
         if !embedArt {
             try await appleMusic.removeArtwork(matching: identity)
             commit(record, embedArt: false)
@@ -209,7 +254,7 @@ final class LibraryReprocessor: ObservableObject {
             guard FileManager.default.fileExists(atPath: path) else { return false }
             imageData = await pipeline.extractCoverArt(from: url)
         }
-        guard let data = imageData, !data.isEmpty else { return false }
+        guard currentAccount == account, let data = imageData, !data.isEmpty else { return false }
 
         try await appleMusic.setArtwork(matching: identity, imageData: data)
         commit(record, embedArt: true)
@@ -219,7 +264,7 @@ final class LibraryReprocessor: ObservableObject {
     // MARK: - Full re-convert + replace
 
     /// Returns true if the track was re-converted and replaced; false if source was unavailable.
-    private func reconvert(_ record: ImportRecord, identity: ReprocessIdentity, existingIDs: Set<Int>,
+    private func reconvert(_ record: ImportRecord, identity: ReprocessIdentity, account: ServerAccount, existingIDs: Set<Int>,
                            format: OutputFormat, quality: QualityTier, embedArt: Bool) async throws -> Bool {
         // 1. Obtain the lossless source.
         let flacURL: URL
@@ -248,6 +293,7 @@ final class LibraryReprocessor: ObservableObject {
         defer { try? FileManager.default.removeItem(at: outURL) }
 
         let playlists = await appleMusic.playlistsContaining(databaseID: identity.databaseID)
+        guard currentAccount == account else { return false }
         guard let newID = try await appleMusic.importTrack(m4aURL: outURL),
               !existingIDs.contains(newID),
               let newTracks = await appleMusic.allLibraryTracks(databaseID: newID),
@@ -257,6 +303,7 @@ final class LibraryReprocessor: ObservableObject {
               }) else {
             throw QueueError.importRejected(format)
         }
+        guard currentAccount == account else { return false }
         try await appleMusic.deleteTrack(matching: identity)
         for name in playlists {
             try? await appleMusic.addTrackToPlaylistByID(databaseID: newID, playlistName: name)
@@ -271,7 +318,7 @@ final class LibraryReprocessor: ObservableObject {
         if let index = scannedRecords.firstIndex(where: { $0.id == record.id }) {
             scannedRecords[index] = updated
         }
-        store.upsert(updated)
+        store.upsert(updated, replacing: record.id)
         return true
     }
 
