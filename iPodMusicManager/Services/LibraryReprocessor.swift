@@ -64,7 +64,7 @@ final class LibraryReprocessor: ObservableObject {
         }
         let identities = tracks.map(\.identity)
         let sources = ReprocessIdentity.verifiedSources(for: identities, byTitle: catalog.byTitle)
-        let storedSources = ReprocessIdentity.verifiedStoredSources(
+        let storedRecords = ReprocessIdentity.verifiedStoredRecords(
             for: identities, records: store.records, flacIDs: catalog.flacIDs
         )
         var eligible = 0
@@ -73,9 +73,10 @@ final class LibraryReprocessor: ObservableObject {
             eligible += 1
             let identity = t.identity
             let source: ImportRecord.Source
-            if let stored = storedSources[identity.databaseID] {
-                if case .local(let path) = stored, !FileManager.default.fileExists(atPath: path) { continue }
-                source = stored
+            var fingerprint: String?
+            if let stored = storedRecords[identity.databaseID], isSourceUnchanged(stored) {
+                source = stored.source
+                fingerprint = stored.sourceFingerprint
             } else if let sourceID = sources[identity] {
                 source = .navidrome(id: sourceID)
             } else {
@@ -87,6 +88,7 @@ final class LibraryReprocessor: ObservableObject {
                 artist: t.artist,
                 source: source,
                 libraryIdentity: identity,
+                sourceFingerprint: fingerprint,
                 format: fmt.rawValue,
                 quality: Self.inferQuality(bitRate: t.bitRate).rawValue,
                 embedAlbumArt: t.hasArtwork,
@@ -202,7 +204,7 @@ final class LibraryReprocessor: ObservableObject {
 
         let currentIdentities = current.map(\.identity)
         let sources = ReprocessIdentity.verifiedSources(for: currentIdentities, byTitle: catalog.byTitle)
-        let storedSources = ReprocessIdentity.verifiedStoredSources(
+        let storedRecords = ReprocessIdentity.verifiedStoredRecords(
             for: currentIdentities, records: store.records, flacIDs: catalog.flacIDs
         )
         var reconverted = 0, artUpdated = 0, skipped = 0, failed = 0
@@ -213,7 +215,7 @@ final class LibraryReprocessor: ObservableObject {
             statusText = "\(record.title) — \(record.artist)"
             guard currentAccount == account, let identity = record.libraryIdentity,
                   current.contains(where: { $0.identity == identity }),
-                  isAuthorized(record.source, identity: identity, verified: sources, stored: storedSources) else {
+                  isAuthorized(record.source, identity: identity, verified: sources, stored: storedRecords) else {
                 skipped += 1
                 continue
             }
@@ -228,7 +230,7 @@ final class LibraryReprocessor: ObservableObject {
                         skipped += 1
                     }
                 case .reconvert:
-                    if try await reconvert(record, identity: identity, account: account, existingIDs: existingIDs, format: format, quality: quality, embedArt: embedArt) {
+                    if try await reconvert(record, identity: identity, account: account, existingIDs: existingIDs, metadataVerified: isMetadataVerified(record.source, identity: identity, verified: sources), format: format, quality: quality, embedArt: embedArt) {
                         reconverted += 1
                     } else {
                         skipped += 1
@@ -257,17 +259,23 @@ final class LibraryReprocessor: ObservableObject {
 
     private func isAuthorized(_ source: ImportRecord.Source, identity: ReprocessIdentity,
                               verified: [ReprocessIdentity: String],
-                              stored: [Int: ImportRecord.Source]) -> Bool {
-        switch source {
-        case .navidrome(let id):
-            if verified[identity] == id { return true }
-            if case .navidrome(let storedID)? = stored[identity.databaseID], storedID == id { return true }
-            return false
-        case .local(let path):
-            guard FileManager.default.fileExists(atPath: path) else { return false }
-            if case .local(let storedPath)? = stored[identity.databaseID], storedPath == path { return true }
-            return false
-        }
+                              stored: [Int: ImportRecord]) -> Bool {
+        if isMetadataVerified(source, identity: identity, verified: verified) { return true }
+        guard let record = stored[identity.databaseID], record.source == source else { return false }
+        return isSourceUnchanged(record)
+    }
+
+    private func isMetadataVerified(_ source: ImportRecord.Source, identity: ReprocessIdentity,
+                                    verified: [ReprocessIdentity: String]) -> Bool {
+        guard case .navidrome(let id) = source else { return false }
+        return verified[identity] == id
+    }
+
+    /// A local file can be replaced by another song at the same path. Navidrome files are
+    /// checked after download, in `reconvert`.
+    private func isSourceUnchanged(_ record: ImportRecord) -> Bool {
+        guard case .local(let path) = record.source else { return true }
+        return FLACFile.fingerprint(of: URL(fileURLWithPath: path)) == record.sourceFingerprint
     }
 
     // MARK: - Album art in place
@@ -302,7 +310,7 @@ final class LibraryReprocessor: ObservableObject {
 
     /// Returns true if the track was re-converted and replaced; false if source was unavailable.
     private func reconvert(_ record: ImportRecord, identity: ReprocessIdentity, account: ServerAccount, existingIDs: Set<Int>,
-                           format: OutputFormat, quality: QualityTier, embedArt: Bool) async throws -> Bool {
+                           metadataVerified: Bool, format: OutputFormat, quality: QualityTier, embedArt: Bool) async throws -> Bool {
         // 1. Obtain the lossless source.
         let flacURL: URL
         var tempFlac: URL?
@@ -329,6 +337,10 @@ final class LibraryReprocessor: ObservableObject {
         )
         var keepOutput = false
         defer { if !keepOutput { try? FileManager.default.removeItem(at: outURL) } }
+
+        // Without a unique metadata match, only the audio this track was made from may replace it.
+        let fingerprint = FLACFile.fingerprint(of: flacURL)
+        guard metadataVerified || (fingerprint != nil && fingerprint == record.sourceFingerprint) else { return false }
 
         let playlists = try await appleMusic.playlistsContaining(databaseID: identity.databaseID)
         guard currentAccount == account else { return false }
@@ -357,6 +369,7 @@ final class LibraryReprocessor: ObservableObject {
         // 4. Record the new settings.
         var updated = record
         updated.libraryIdentity = newTracks.first { $0.databaseID == newID }?.identity
+        updated.sourceFingerprint = fingerprint
         updated.format = format.rawValue
         updated.quality = quality.rawValue
         updated.embedAlbumArt = embedArt

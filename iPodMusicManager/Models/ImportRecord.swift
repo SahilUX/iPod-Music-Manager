@@ -12,6 +12,8 @@ struct ImportRecord: Codable, Identifiable, Hashable {
     let artist: String
     var source: Source
     var libraryIdentity: ReprocessIdentity?
+    /// `FLACFile.fingerprint` of the source this track was made from.
+    var sourceFingerprint: String?
 
     // Settings the file was produced with — compared against current settings to
     // decide whether a track is out of date.
@@ -122,30 +124,33 @@ struct ReprocessIdentity: Codable, Hashable {
         return matching[0]
     }
 
-    /// Sources from stored import records that carry an exact Apple Music database ID and
-    /// identical metadata. Ambiguous records and legacy records without an identity are
-    /// ignored. Navidrome sources must still exist as FLAC in the current catalog.
-    static func verifiedStoredSources(for identities: [Self], records: [ImportRecord],
-                                      flacIDs: Set<String>) -> [Int: ImportRecord.Source] {
-        var byDatabaseID: [Int: [ImportRecord]] = [:]
-        for record in records {
-            guard let identity = record.libraryIdentity else { continue }
-            byDatabaseID[identity.databaseID, default: []].append(record)
-        }
-        var verified: [Int: ImportRecord.Source] = [:]
-        for identity in identities {
+    /// Stored import records that carry an exact Apple Music database ID, identical metadata
+    /// and a source fingerprint, by database ID. Ambiguous and older records are ignored.
+    /// Navidrome sources must still exist as FLAC in the current catalog. The caller must
+    /// compare the fingerprint with the source before replacing anything.
+    static func verifiedStoredRecords(for identities: [Self], records: [ImportRecord],
+                                      flacIDs: Set<String>) -> [Int: ImportRecord] {
+        let byDatabaseID = Dictionary(grouping: records) { $0.libraryIdentity?.databaseID }
+        var verified: [Int: ImportRecord] = [:]
+        for identity in identities where identity.databaseID > 0 && identity.duration > 0 {
             let matches = (byDatabaseID[identity.databaseID] ?? []).filter { $0.libraryIdentity == identity }
-            guard matches.count == 1, let record = matches.first else { continue }
-            switch record.source {
-            case .local(let path):
-                guard !path.isEmpty else { continue }
-                verified[identity.databaseID] = record.source
-            case .navidrome(let id):
-                guard flacIDs.contains(id) else { continue }
-                verified[identity.databaseID] = record.source
-            }
+            guard matches.count == 1, let record = matches.first, record.sourceFingerprint != nil else { continue }
+            if case .navidrome(let id) = record.source, !flacIDs.contains(id) { continue }
+            verified[identity.databaseID] = record
         }
         return verified
+    }
+}
+
+enum FLACFile {
+    /// The file's STREAMINFO block: sample count, format and MD5 of the audio. Tag and
+    /// artwork edits don't change it; different audio does. Nil if this isn't a FLAC file.
+    static func fingerprint(of url: URL) -> String? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 42), header.count == 42,
+              header.prefix(4) == Data("fLaC".utf8), header[4] & 0x7F == 0 else { return nil }
+        return header.dropFirst(8).base64EncodedString()
     }
 }
 

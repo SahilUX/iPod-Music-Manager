@@ -74,6 +74,11 @@ private final class FakePipeline: ConversionPipeline {
     }
 }
 
+/// The start of a FLAC file: marker, STREAMINFO header, STREAMINFO filled with `audio`, then a tag.
+private func flac(audio: UInt8, tag: String = "") -> Data {
+    Data("fLaC".utf8) + [0, 0, 0, 34] + Data(repeating: audio, count: 34) + Data(tag.utf8)
+}
+
 @main
 struct ReprocessRecordIdentityTests {
     @MainActor
@@ -82,34 +87,34 @@ struct ReprocessRecordIdentityTests {
         let identity = ReprocessIdentity(databaseID: 5, title: "Tag Song", artist: "A",
                                          album: "Alb", duration: 200)
         func stored(_ identity: ReprocessIdentity?, _ source: ImportRecord.Source,
-                    title: String = "Tag Song", artist: String = "A") -> ImportRecord {
-            ImportRecord(title: title, artist: artist, source: source, libraryIdentity: identity,
+                    title: String = "Tag Song", artist: String = "A", fingerprint: String? = "f") -> ImportRecord {
+            ImportRecord(title: title, artist: artist, source: source, libraryIdentity: identity, sourceFingerprint: fingerprint,
                          format: "aac", quality: "high", embedAlbumArt: false, importedAt: Date())
         }
         let navSource = ImportRecord.Source.navidrome(id: "nav5")
         let localSource = ImportRecord.Source.local(path: "/nonexistent-local/source.flac")
-        precondition(ReprocessIdentity.verifiedStoredSources(
+        precondition(ReprocessIdentity.verifiedStoredRecords(
             for: [identity], records: [stored(identity, navSource)], flacIDs: ["nav5"]
-        )[5] == navSource)
-        precondition(ReprocessIdentity.verifiedStoredSources(
+        )[5]?.source == navSource)
+        precondition(ReprocessIdentity.verifiedStoredRecords(
             for: [identity], records: [stored(identity, navSource)], flacIDs: []
         ).isEmpty, "Navidrome source must exist as FLAC in the catalog")
-        precondition(ReprocessIdentity.verifiedStoredSources(
+        precondition(ReprocessIdentity.verifiedStoredRecords(
             for: [identity], records: [stored(identity, localSource)], flacIDs: []
-        )[5] == localSource)
-        precondition(ReprocessIdentity.verifiedStoredSources(
-            for: [identity], records: [stored(identity, .local(path: ""))], flacIDs: []
-        ).isEmpty)
+        )[5]?.source == localSource)
+        precondition(ReprocessIdentity.verifiedStoredRecords(
+            for: [identity], records: [stored(identity, navSource, fingerprint: nil)], flacIDs: ["nav5"]
+        ).isEmpty, "A record without a fingerprint cannot authorize a change")
         let legacy = stored(nil, navSource)
-        precondition(ReprocessIdentity.verifiedStoredSources(
+        precondition(ReprocessIdentity.verifiedStoredRecords(
             for: [identity], records: [legacy], flacIDs: ["nav5"]
         ).isEmpty, "Legacy records without a database ID cannot authorize a change")
         let mismatched = ReprocessIdentity(databaseID: 5, title: "Tag Song", artist: "A, B",
                                            album: "Alb", duration: 200)
-        precondition(ReprocessIdentity.verifiedStoredSources(
+        precondition(ReprocessIdentity.verifiedStoredRecords(
             for: [identity], records: [stored(mismatched, navSource)], flacIDs: ["nav5"]
         ).isEmpty, "Metadata must match exactly")
-        precondition(ReprocessIdentity.verifiedStoredSources(
+        precondition(ReprocessIdentity.verifiedStoredRecords(
             for: [identity],
             records: [stored(identity, navSource), stored(identity, localSource)],
             flacIDs: ["nav5"]
@@ -126,7 +131,7 @@ struct ReprocessRecordIdentityTests {
             ]]]
         ])
         let emptyCatalog = StubJSON.subsonic(["searchResult3": ["song": []]])
-        let flacBytes = Data("fLaC-fake-source".utf8)
+        let flacBytes = flac(audio: 1)
         let server = try StubHTTP(routes: [
             ["endpoint": "search3", "match": ["songOffset": "0"], "body": catalog],
             ["endpoint": "search3", "match": ["songOffset": "1"], "body": emptyCatalog],
@@ -205,7 +210,7 @@ struct ReprocessRecordIdentityTests {
         defaults2.set("high", forKey: "outputQuality")
         defaults2.set(false, forKey: "embedAlbumArt")
         let localFile = dir.appendingPathComponent("local tune.flac")
-        try Data("fLaC-local-source".utf8).write(to: localFile)
+        try flac(audio: 2).write(to: localFile)
 
         let localFake = FakeAppleMusic()
         localFake.nextID = 303
@@ -249,6 +254,99 @@ struct ReprocessRecordIdentityTests {
         precondition(localStore.records.count == 1)
         precondition(localStore.records[0].libraryIdentity?.databaseID == 404)
         precondition(localStore.records[0].source == .local(path: localFile.path))
+
+        // 3. Records that must not lead to a deletion.
+        precondition(FLACFile.fingerprint(of: localFile) != nil)
+        let suite3 = "identity-unsure-\(UUID().uuidString)"
+        guard let defaults3 = UserDefaults(suiteName: suite3) else { fatalError("Missing preferences") }
+        defer { defaults3.removePersistentDomain(forName: suite3) }
+
+        /// Runs scan, then `change`, then re-process for one stored record, and returns the fake library.
+        func replace(_ track: LibraryTrackInfo, source: ImportRecord.Source, fingerprint: String?,
+                     storedAs identity: ReprocessIdentity? = nil,
+                     change: (FakeAppleMusic) throws -> Void = { _ in }) async throws -> FakeAppleMusic {
+            let fake = FakeAppleMusic()
+            fake.library = [track]
+            fake.nextID = 900
+            fake.nextImportedInfo = track
+            let store = ImportRecordStore(defaults: defaults3)
+            store.upsert(ImportRecord(
+                title: track.title, artist: track.artist, source: source, libraryIdentity: identity ?? track.identity,
+                sourceFingerprint: fingerprint, format: "aac", quality: "high", embedAlbumArt: false, importedAt: Date()
+            ))
+            let reprocessor = LibraryReprocessor(
+                navidrome: client, pipeline: FakePipeline(outputDirectory: dir),
+                appleMusic: fake, store: store, notifier: { _ in }
+            )
+            await reprocessor.scanLibrary()
+            try change(fake)
+            await reprocessor.reprocessAll(format: .alac, quality: .high, embedArt: false)
+            return fake
+        }
+        func track(_ id: Int, artist: String = "Real Artist", title: String = "Real Title") -> LibraryTrackInfo {
+            LibraryTrackInfo(databaseID: id, title: title, artist: artist, kind: "AAC audio file",
+                             bitRate: 256, hasArtwork: false, album: "Tag Album", duration: 180)
+        }
+        let localPath = ImportRecord.Source.local(path: localFile.path)
+        let original = FLACFile.fingerprint(of: localFile)
+
+        // Re-tagging the local file keeps its audio, so it may still replace the track.
+        try flac(audio: 2, tag: "new tags").write(to: localFile)
+        var result = try await replace(track(501), source: localPath, fingerprint: original)
+        precondition(result.deletedIDs == [501])
+
+        // Another song at the same path, replaced before or after the scan.
+        result = try await replace(track(502), source: localPath, fingerprint: original) { _ in
+            try flac(audio: 3).write(to: localFile)
+        }
+        precondition(result.importCalls == 0 && result.deleteCalls == 0, "A file swapped after the scan must be skipped")
+        result = try await replace(track(503), source: localPath, fingerprint: original)
+        precondition(result.importCalls == 0 && result.deleteCalls == 0, "A different song at the same path must be skipped")
+        try flac(audio: 2).write(to: localFile)
+
+        // A reused database ID, or metadata edited in Music after the import.
+        result = try await replace(track(504), source: localPath, fingerprint: original,
+                                   storedAs: track(504, title: "Earlier Song").identity)
+        precondition(result.importCalls == 0 && result.deleteCalls == 0, "A reused database ID must be skipped")
+        result = try await replace(track(505), source: localPath, fingerprint: original) {
+            $0.library = [track(505, title: "Edited")]
+        }
+        precondition(result.importCalls == 0 && result.deleteCalls == 0, "A track edited after the scan must be skipped")
+
+        // The import comes back as something else.
+        result = try await replace(track(506), source: localPath, fingerprint: original) {
+            $0.nextImportedInfo = track(0, title: "Something Else")
+        }
+        precondition(result.importCalls == 1 && result.deleteCalls == 0, "An unconfirmed import must not delete the old track")
+
+        // The server now holds different audio under the stored ID, and the tags don't match uniquely.
+        client.isConnected = true
+        result = try await replace(track(507), source: .navidrome(id: "nav1"), fingerprint: "other")
+        precondition(result.importCalls == 0 && result.deleteCalls == 0, "Changed server audio must be skipped")
+
+        // The local file is gone, but Navidrome has one exact match.
+        let exact = LibraryTrackInfo(databaseID: 508, title: "Song", artist: "A, B", kind: "AAC audio file",
+                                     bitRate: 256, hasArtwork: false, album: "Album", duration: 200)
+        result = try await replace(exact, source: .local(path: "/nonexistent-local/source.flac"), fingerprint: original)
+        precondition(result.deletedIDs == [508], "An exact Navidrome match must still work when the local file is gone")
+
+        // 4. Music names an untagged file after the temp file, so its record can't identify it later.
+        let untaggedFake = FakeAppleMusic()
+        untaggedFake.nextID = 601
+        untaggedFake.nextImportedInfo = LibraryTrackInfo(
+            databaseID: 0, title: "out-1", artist: "", kind: "AAC audio file",
+            bitRate: 256, hasArtwork: false, album: "", duration: 180
+        )
+        let untaggedStore = ImportRecordStore(defaults: defaults3)
+        let untaggedQueue = QueueViewModel(pipeline: FakePipeline(outputDirectory: dir), appleMusic: untaggedFake,
+                                           defaults: defaults3, notifier: { _, _ in })
+        untaggedQueue.configure(navidrome: client, recordStore: untaggedStore)
+        untaggedQueue.enqueueLocalFiles([localFile])
+        untaggedQueue.start()
+        while untaggedQueue.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(untaggedQueue.jobs[0].status == .done)
+        let untagged = untaggedStore.records.first { $0.title == "local tune" }
+        precondition(untagged != nil && untagged?.libraryIdentity == nil)
 
         print("Passed stored identity and reprocess checks")
     }
