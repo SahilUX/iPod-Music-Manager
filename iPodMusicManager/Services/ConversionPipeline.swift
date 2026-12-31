@@ -60,7 +60,7 @@ enum QualityTier: String, CaseIterable, Identifiable {
     var bitrateLabel: String { "\(bitrate / 1000) kbps" }
 }
 
-final class ConversionPipeline {
+class ConversionPipeline {
     let ffmpegPath: String
 
     init() {

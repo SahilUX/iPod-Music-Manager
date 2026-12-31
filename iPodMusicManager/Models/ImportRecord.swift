@@ -12,6 +12,8 @@ struct ImportRecord: Codable, Identifiable, Hashable {
     let artist: String
     var source: Source
     var libraryIdentity: ReprocessIdentity?
+    /// `FLACFile.fingerprint` of the source this track was made from.
+    var sourceFingerprint: String?
 
     // Settings the file was produced with — compared against current settings to
     // decide whether a track is out of date.
@@ -121,6 +123,35 @@ struct ReprocessIdentity: Codable, Hashable {
         guard matching.count == 1, matching[0].suffix?.lowercased() == "flac" else { return nil }
         return matching[0]
     }
+
+    /// Stored import records that carry an exact Apple Music database ID, identical metadata
+    /// and a source fingerprint, by database ID. Ambiguous and older records are ignored.
+    /// Navidrome sources must still exist as FLAC in the current catalog. The caller must
+    /// compare the fingerprint with the source before replacing anything.
+    static func verifiedStoredRecords(for identities: [Self], records: [ImportRecord],
+                                      flacIDs: Set<String>) -> [Int: ImportRecord] {
+        let byDatabaseID = Dictionary(grouping: records) { $0.libraryIdentity?.databaseID }
+        var verified: [Int: ImportRecord] = [:]
+        for identity in identities where identity.databaseID > 0 && identity.duration > 0 {
+            let matches = (byDatabaseID[identity.databaseID] ?? []).filter { $0.libraryIdentity == identity }
+            guard matches.count == 1, let record = matches.first, record.sourceFingerprint != nil else { continue }
+            if case .navidrome(let id) = record.source, !flacIDs.contains(id) { continue }
+            verified[identity.databaseID] = record
+        }
+        return verified
+    }
+}
+
+enum FLACFile {
+    /// The file's STREAMINFO block: sample count, format and MD5 of the audio. Tag and
+    /// artwork edits don't change it; different audio does. Nil if this isn't a FLAC file.
+    static func fingerprint(of url: URL) -> String? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let header = try? file.read(upToCount: 42), header.count == 42,
+              header.prefix(4) == Data("fLaC".utf8), header[4] & 0x7F == 0 else { return nil }
+        return header.dropFirst(8).base64EncodedString()
+    }
 }
 
 /// Persistent store of imported-track provenance, shared between the import queue
@@ -130,8 +161,12 @@ final class ImportRecordStore: ObservableObject {
     @Published private(set) var records: [ImportRecord] = []
 
     private let storageKey = "com.sahil.ipm.importRecords"
+    private let defaults: UserDefaults
 
-    init() { load() }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        load()
+    }
 
     /// Insert or replace the record for a (title, artist) pair.
     func upsert(_ record: ImportRecord, replacing previousID: String? = nil) {
@@ -156,11 +191,11 @@ final class ImportRecordStore: ObservableObject {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(records) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        defaults.set(data, forKey: storageKey)
     }
 
     private func load() {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
+        guard let data = defaults.data(forKey: storageKey),
               let saved = try? JSONDecoder().decode([ImportRecord].self, from: data) else { return }
         records = saved
     }

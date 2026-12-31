@@ -16,7 +16,7 @@ struct LibraryTrackInfo {
     }
 }
 
-final class AppleMusicService {
+class AppleMusicService {
 
     /// Adds a file to the library and returns the new track's database ID — or nil if
     /// Apple Music silently ignored it (e.g. FLAC). The ID lets callers reference the
@@ -70,16 +70,22 @@ final class AppleMusicService {
     /// Removes a track from a user playlist using tolerant matching: it reads the
     /// playlist's tracks, matches by normalized title + primary artist (so multi-artist
     /// tracks aren't missed), and deletes the matching entries by database ID. Only the
-    /// playlist entry is removed — the library track is untouched.
-    func removeTrackFromPlaylist(title: String, artist: String, playlistName: String) async {
-        guard let entries = await playlistTrackIdentities(playlistName: playlistName) else { return }
+    /// playlist entry is removed — the library track is untouched. Returns false if the
+    /// playlist couldn't be read or an entry couldn't be deleted.
+    func removeTrackFromPlaylist(title: String, artist: String, playlistName: String) async -> Bool {
+        guard let entries = await playlistTrackIdentities(playlistName: playlistName) else { return false }
         let targetKey = TrackMatch.key(title: title, artist: artist)
         let ids = entries
             .filter { TrackMatch.key(title: $0.title, artist: $0.artist) == targetKey }
             .map(\.id)
-        for id in ids {
-            try? await deletePlaylistTrackByID(databaseID: id, playlistName: playlistName)
+        do {
+            for id in ids {
+                try await deletePlaylistTrackByID(databaseID: id, playlistName: playlistName)
+            }
+        } catch {
+            return false
         }
+        return true
     }
 
     /// (databaseID, title, artist) for each track in a user playlist. Returns [] if the
@@ -150,27 +156,46 @@ final class AppleMusicService {
             .filter { !$0.isEmpty }
     }
 
+    /// Whether a track's location is still the imported temp file or another file in the
+    /// temporary directory, rather than Music's own copy.
+    static func isTemporaryLocation(_ locationPath: String, importedURL: URL) -> Bool {
+        // Foundation drops /private only for paths that exist, so drop it for every path.
+        func resolved(_ url: URL) -> String {
+            let path = url.resolvingSymlinksInPath().path
+            return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        }
+        let location = resolved(URL(fileURLWithPath: locationPath))
+        if location == resolved(importedURL) { return true }
+        let temp = resolved(FileManager.default.temporaryDirectory)
+        let prefix = temp.hasSuffix("/") ? temp : temp + "/"
+        return location.hasPrefix(prefix)
+    }
+
     /// Whether Music made its own copy of an imported file. With "Copy files to Music
     /// Media folder when adding to library" off, the track points at the temporary file,
-    /// which is deleted after the import.
+    /// so callers must keep that file and stop instead of deleting it. A failed read is
+    /// retried, because Music can be briefly busy after an import.
     func ownsCopy(databaseID: Int, of importedURL: URL) async throws -> Bool {
-        let imported = importedURL.resolvingSymlinksInPath().path
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
-            let location = try await osascriptResult("""
-            tell application "Music"
-                set matches to (tracks of library playlist 1 whose database ID is \(databaseID))
-                if (count of matches) is not 1 then error "Track is no longer available"
-                set t to item 1 of matches
-                set f to location of t
-                return POSIX path of f
-            end tell
-            """).trimmingCharacters(in: .newlines)
-            if !location.isEmpty, URL(fileURLWithPath: location).resolvingSymlinksInPath().path != imported {
+            if let location = try? await trackLocation(databaseID: databaseID), !location.isEmpty,
+               !Self.isTemporaryLocation(location, importedURL: importedURL) {
                 return true
             }
         }
         return false
+    }
+
+    func trackLocation(databaseID: Int) async throws -> String {
+        try await osascriptResult("""
+        tell application "Music"
+            set matches to (tracks of library playlist 1 whose database ID is \(databaseID))
+            if (count of matches) is not 1 then error "Track is no longer available"
+            set t to item 1 of matches
+            set f to location of t
+            return POSIX path of f
+        end tell
+        """).trimmingCharacters(in: .newlines)
     }
 
     /// Sets cover art on an existing library track from raw image data.
@@ -207,6 +232,18 @@ final class AppleMusicService {
             \(command)
         end tell
         """
+    }
+
+    /// Reads one library track's Music metadata, retrying briefly while Music settles after an import.
+    func libraryTrack(databaseID: Int) async -> LibraryTrackInfo? {
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+            if let tracks = await allLibraryTracks(databaseID: databaseID),
+               let track = tracks.first(where: { $0.databaseID == databaseID }) {
+                return track
+            }
+        }
+        return nil
     }
 
     /// Reads every library track's title/artist/kind/bitrate/artwork state in one pass.

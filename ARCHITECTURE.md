@@ -47,9 +47,9 @@ SwiftUI app wired in `App/iPodMusicManagerApp.swift`, which constructs the share
 
 ### Import data flow (QueueViewModel.processJob)
 
-1. Build a tolerant **library index** once per queue run (`TrackMatch.key` → track database ID).
+1. Build a tolerant **library index** once per queue run (`TrackMatch.key` → track database ID). If the library read returns nil (Music busy, timeout, script error), stop the run before any job is processed; a failed read is never an empty library.
 2. Per job: if the track's key is already in the index → **duplicate**: don't re-import, just add it to the target playlist by database ID; mark `.alreadyInLibrary`.
-3. Otherwise: download FLAC (or use local file) → `ConversionPipeline.convert` → `AppleMusicService.importTrack` (returns the new track's **database ID**, or nil if Apple Music silently rejected it) → add to playlist by ID → write an `ImportRecord`.
+3. Otherwise: download FLAC (or use local file) → `ConversionPipeline.convert` → `AppleMusicService.importTrack` (returns the new track's **database ID**, or nil if Apple Music silently rejected it) → confirm Music owns its copy → add to playlist by ID → read Music's own title, artist, album, duration and location → write an `ImportRecord` with that `libraryIdentity` (database ID plus Music metadata). A dropped FLAC is therefore recorded under Music's tags, not its file name.
 
 ## Conventions & gotchas (read before changing sync/import code)
 
@@ -57,10 +57,11 @@ SwiftUI app wired in `App/iPodMusicManagerApp.swift`, which constructs the share
 - **Metadata mismatch is the norm.** Navidrome's reported tags and the file's embedded tags disagree constantly, especially multi-artist tracks ("A, B, C" vs "A") and "feat." titles. So:
   - **Fuzzy identity** uses `TrackMatch.key` (in `Models/ImportRecord.swift`) = normalized title (strips `(feat. …)`, punctuation, folds case/accents/smart-quotes) + **primary artist** (first credited name). `ImportRecord.key` delegates to it. Used for import deduplication and sync reconciliation.
   - **Exact operations** (add-to-playlist, remove-from-playlist, delete, replace) use Apple Music **`database ID`**, never title/artist `whose` clauses. This is deliberate — title/artist matching caused false "rejected" errors and missed removals.
-- **Replace is import-verify-then-delete.** `LibraryReprocessor.reconvert` imports the new file and confirms a new track landed *before* deleting the old one (by database ID). Re-processing requires an in-session scan and a unique FLAC match on title, full artist credit, album, and duration (within one second). Older records alone cannot authorize a change. Replacements require confirmation and check the imported track’s identity, and that Music holds its own copy of the file, before deleting the original. Artwork and deletion recheck the original identity in their AppleScript commands.
+- **Replace is import-verify-then-delete.** `LibraryReprocessor.reconvert` imports the new file and confirms a new track landed *before* deleting the old one (by database ID). Re-processing requires an in-session scan and authorization from either a unique FLAC match on title, full artist credit, album, and duration (within one second), or a stored import record with the exact Apple Music database ID and identical metadata whose source is still the same audio (`FLACFile.fingerprint`, with a Navidrome ID also present as FLAC in the current catalog). Local-only and multi-artist tracks rely on the stored database ID. Ambiguous records and legacy records without a database ID or fingerprint cannot authorize a change. Replacements require confirmation and check the imported track’s identity, and that Music holds its own copy of the file, before deleting the original. Artwork and deletion recheck the original identity in their AppleScript commands.
+- **Never delete a file Music still points at.** After every import, both `QueueViewModel` and `LibraryReprocessor` check the new track’s `location`. If it is still the imported temp file or another file in the temporary directory (Music’s “Copy files to Music Media folder when adding to library” setting is off), stop the run, keep the old track, keep the new temp file, and show an error. Only delete the converted temp file after Music confirms its own copy.
 - **No `activate` in `importTrack`.** Adding a track must not steal focus. (`iPodService` sync keeps `activate` — it's a deliberate user action.)
 - **Views use the shared Navidrome client.** Never construct a `NavidromeClient()` in a view; it has no server address and every request fails. Errors from album fetches are shown to the user rather than hidden with `try?`.
-- **Playlist sync reconciles membership** (`PlaylistSyncService.syncNow`): every current Navidrome-playlist track that's in the library is ensured present in the Apple Music playlist (add by ID, dedup-safe); tracks not in the library are enqueued. This self-heals playlists left empty by older bugs and re-downloads tracks missing from the library (no separate self-heal step).
+- **Playlist sync reconciles membership** (`PlaylistSyncService.syncNow`): every current Navidrome-playlist track that's in the library is ensured present in the Apple Music playlist (add by ID, dedup-safe); tracks not in the library are enqueued. This self-heals playlists left empty by older bugs and re-downloads tracks missing from the library (no separate self-heal step). If the library read or a playlist membership read returns nil, the sync stops without removing, adding, enqueuing or updating `lastSyncedAt`.
 - **Library-only links** (`PlaylistLink.libraryOnly`): import into the Apple Music library with **no** playlist created/maintained (reach the iPod via whole-library sync). Removals just forget the track; they never touch the library.
 - **AppleScript reads use an "OK" marker.** `allLibraryTracks` / `playlistTrackIdentities` prefix output with `OK` so a read *error* (nil) is distinguishable from a genuinely *empty* result. Never treat nil as empty when it can trigger destructive/sync decisions.
 
@@ -89,7 +90,7 @@ swiftc -o /tmp/conversion-tests iPodMusicManager/Services/ConversionPipeline.swi
 ## Persistence
 
 - Playlist links: `UserDefaults` key `com.sahil.ipm.playlistLinks` (JSON, `PlaylistLink` has backward-compat `init(from:)`).
-- Import records: `UserDefaults` key `com.sahil.ipm.importRecords`.
+- Import records: `UserDefaults` key `com.sahil.ipm.importRecords`. Each record stores the source, settings and optional `libraryIdentity` (Apple Music database ID plus Music's own title, artist, album and duration). `sourceFingerprint` identifies the source audio. Older records without either still decode and load.
 - Navidrome URL and username: `UserDefaults` suite `com.sahil.iPodMusicManager`. Password: Keychain service `com.sahil.iPodMusicManager`.
 
 ## Known limitations

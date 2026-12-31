@@ -26,10 +26,10 @@ Switch icons in **Settings → General → App Icon**.
 | **Navidrome browser** | Browse artists → albums → tracks with artwork, direct from your server |
 | **Format & quality choice** | Output AAC, Apple Lossless (ALAC), MP3, or FLAC — with Maximum/High/Medium/Low (320/256/192/128 kbps) tiers for lossy formats, and an album-art embedding toggle |
 | **FLAC conversion pipeline** | ffmpeg + Apple's `afconvert` (AAC) with full metadata/artwork injection; verifies each track actually lands in Apple Music |
-| **Zero-copy import** | Every temp file is deleted the moment the track lands in Apple Music |
+| **Zero-copy import** | Temp files are deleted once Music confirms its own copy. If Music's copy-to-Media-folder setting is off, the run stops and keeps the file so no track points at a deleted file. |
 | **Linked playlist sync** | Mirror any Navidrome playlist to Apple Music — additions and removals — on a configurable timer; reconciles membership every sync |
 | **Library-only links** | Optionally import a playlist's songs into the library with no Apple Music playlist (reach the iPod via whole-library sync) |
-| **Re-process library** | Scan for tracks with a unique Navidrome FLAC match. Artwork changes update in place. Format or quality changes require confirmation and can lose play counts, ratings, and date added. |
+| **Re-process library** | Scan for tracks with a unique Navidrome FLAC match or a stored database ID from their import (covers local drops and multi-artist tags). Ambiguous or legacy records are skipped. Artwork changes update in place. Format or quality changes require confirmation and can lose play counts, ratings, and date added. |
 | **Local FLAC drop** | Drag files or folders straight into the app as an alternative to browsing |
 | **Queue panel** | Per-track progress: downloading → converting → importing |
 | **History** | Log of every completed or failed conversion in the current session |
@@ -85,8 +85,8 @@ ConversionPipeline → chosen format/quality
     ▼  osascript (add POSIX file) — returns new track's database ID
 Apple Music library (+ playlist, added by database ID)
     │
-    ▼  cleanup
-All temp files deleted
+    ▼  verify Music's copy, cleanup
+Temp files deleted after Music's own copy is confirmed
 ```
 
 Tracks are identified across sources by normalized title + primary artist (so multi-artist / "feat." tracks match), while playlist add/remove/replace operate by Apple Music **database ID** — see `ARCHITECTURE.md` for the architecture and rationale.
@@ -99,7 +99,7 @@ Tracks are identified across sources by normalized title + primary artist (so mu
 2. Click **+** → pick a Navidrome playlist → name the Apple Music playlist → set sync interval
 3. The app syncs immediately, then on your chosen schedule (15 min → 24 hr)
 4. Tracks removed from the Navidrome playlist are removed from the Apple Music playlist on the next sync (the library copy is kept)
-5. Each sync reconciles membership — tracks already in your library but missing from the playlist are re-added, and missing tracks are re-downloaded
+5. Each sync reconciles membership — tracks already in your library but missing from the playlist are re-added, and missing tracks are re-downloaded. If Music's library can't be read, the sync stops and retries on the next interval instead of treating the library as empty.
 6. Toggle **Library only (no playlist)** on a link to import its songs into the library without creating an Apple Music playlist
 
 > **Finder only lists non-empty playlists** for iPod sync — if a linked playlist doesn't appear, sync it so it has tracks.
