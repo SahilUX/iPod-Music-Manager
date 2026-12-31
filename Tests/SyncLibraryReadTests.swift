@@ -17,6 +17,7 @@ private final class FakeAppleMusicService: AppleMusicService {
     var addToPlaylistCalls = 0
     var removeFromPlaylistCalls = 0
     var importCalls = 0
+    var removeSucceeds = true
 
     override func allLibraryTracks(databaseID: Int? = nil) async -> [LibraryTrackInfo]? {
         libraryReads += 1
@@ -29,7 +30,10 @@ private final class FakeAppleMusicService: AppleMusicService {
 
     override func ensurePlaylistExists(name: String) async throws { ensurePlaylistCalls += 1 }
     override func addTrackToPlaylistByID(databaseID: Int, playlistName: String) async throws { addToPlaylistCalls += 1 }
-    override func removeTrackFromPlaylist(title: String, artist: String, playlistName: String) async { removeFromPlaylistCalls += 1 }
+    override func removeTrackFromPlaylist(title: String, artist: String, playlistName: String) async -> Bool {
+        removeFromPlaylistCalls += 1
+        return removeSucceeds
+    }
     override func importTrack(m4aURL: URL) async throws -> Int? { importCalls += 1; return 999 }
 }
 
@@ -97,6 +101,37 @@ struct SyncLibraryReadTests {
         await sync.syncNow(id: "pl1")
         precondition(queue.jobs.count == 1)
         precondition(sync.links[0].lastSyncedAt != nil)
+
+        // The next sync must not add a second job for a track that is still queued.
+        await sync.syncNow(id: "pl1")
+        precondition(queue.jobs.count == 1, "A waiting job must not be queued again")
+
+        // A song re-listed under a new server ID stays in the playlist.
+        fake.libraryResult = [LibraryTrackInfo(
+            databaseID: 7, title: "One", artist: "A", kind: "AAC audio file",
+            bitRate: 256, hasArtwork: true, album: "Alb", duration: 100
+        )]
+        fake.playlistEntriesResult = [(id: 7, title: "One", artist: "A")]
+        var relisted = sync.links[0]
+        relisted.syncedTrackIds = ["old-id"]
+        relisted.syncedTrackInfo = ["old-id": SyncedTrackInfo(title: "One", artist: "A")]
+        sync.updateLink(relisted)
+        await sync.syncNow(id: "pl1")
+        precondition(fake.removeFromPlaylistCalls == 0, "A re-listed song must stay in the playlist")
+        precondition(sync.links[0].syncedTrackIds == ["t1"])
+
+        // A removal that fails partway is kept and retried by the next sync.
+        var departed = sync.links[0]
+        departed.syncedTrackIds.insert("gone")
+        departed.syncedTrackInfo["gone"] = SyncedTrackInfo(title: "Gone", artist: "B")
+        sync.updateLink(departed)
+        fake.removeSucceeds = false
+        await sync.syncNow(id: "pl1")
+        precondition(fake.removeFromPlaylistCalls == 1)
+        precondition(sync.links[0].syncedTrackInfo["gone"] != nil, "A failed removal must be retried")
+        fake.removeSucceeds = true
+        await sync.syncNow(id: "pl1")
+        precondition(fake.removeFromPlaylistCalls == 2 && sync.links[0].syncedTrackIds == ["t1"])
 
         // A failed queue library read stops the run before any job is processed.
         let queueFake = FakeAppleMusicService()

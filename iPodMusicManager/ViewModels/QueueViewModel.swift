@@ -56,6 +56,10 @@ final class QueueViewModel: ObservableObject {
         showQueue = true
     }
 
+    func hasPendingJob(trackID: String, playlistName: String?) -> Bool {
+        jobs.contains { !$0.isFinished && $0.track.id == trackID && $0.targetPlaylistName == playlistName }
+    }
+
     func removeJob(id: UUID) {
         guard !isRunning else { return }
         jobs.removeAll { $0.id == id }
