@@ -146,7 +146,9 @@ final class PlaylistSyncService: ObservableObject {
                     track: track, targetPlaylistName: libraryOnly ? nil : playlistName
                 ))
             }
-            if !toEnqueue.isEmpty || hasPendingJobs, !queueVM.isRunning { queueVM.start() }
+            if !toEnqueue.isEmpty || hasPendingJobs, !queueVM.isRunning, !queueVM.stoppedForMissingCopy {
+                queueVM.start()
+            }
 
             links[idx].lastSyncedAt = Date()
             save()

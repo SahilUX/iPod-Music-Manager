@@ -55,6 +55,15 @@ private final class FakeAppleMusic: AppleMusicService {
     }
 }
 
+private final class LocationMusic: AppleMusicService {
+    var locations: [String?] = []
+
+    override func trackLocation(databaseID: Int) async throws -> String {
+        guard let location = locations.removeFirst() else { throw AppleMusicError.scriptFailed("busy") }
+        return location
+    }
+}
+
 private final class FakePipeline: ConversionPipeline {
     let outputDirectory: URL
     var convertCalls = 0
@@ -93,6 +102,21 @@ struct ReprocessTempFileTests {
         precondition(AppleMusicService.isTemporaryLocation(otherTemp.path, importedURL: m4a))
         precondition(!AppleMusicService.isTemporaryLocation("/nonexistent-media-folder/import.m4a", importedURL: m4a))
 
+        precondition(!AppleMusicService.isTemporaryLocation("/Volumes/Other Drive/Media/import.m4a", importedURL: m4a))
+        let tempPath = FileManager.default.temporaryDirectory.path
+        let physicalTemp = tempPath.hasPrefix("/private") ? tempPath : "/private" + tempPath
+        precondition(AppleMusicService.isTemporaryLocation(physicalTemp + "/missing.m4a", importedURL: m4a),
+                     "/private/var and /var are the same temporary directory")
+
+        // One failed location read must not be mistaken for a file that was not copied.
+        let located = LocationMusic()
+        located.locations = [nil, "/nonexistent-media-folder/import.m4a"]
+        let copiedAfterRetry = (try? await located.ownsCopy(databaseID: 1, of: m4a)) == true
+        precondition(copiedAfterRetry, "A failed location read must be retried")
+        located.locations = [m4a.path, m4a.path, m4a.path]
+        let copied = try await located.ownsCopy(databaseID: 1, of: m4a)
+        precondition(!copied)
+
         let suite = "temp-file-\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: suite) else { fatalError("Missing preferences") }
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -121,8 +145,28 @@ struct ReprocessTempFileTests {
         precondition(queue.jobs[0].status == .failed)
         precondition(queue.jobs[0].errorMessage?.contains("Media folder") == true)
         precondition(queue.jobs[1].status == .queued)
+        precondition(queue.runError == queue.jobs[0].errorMessage, "The panel must show the whole error")
         guard let keptQueueFile = queuePipeline.lastOutputURL else { fatalError("Missing queue output") }
         precondition(FileManager.default.fileExists(atPath: keptQueueFile.path), "The imported temp file must be kept")
+
+        // A playlist sync must not restart that queue; the user's own start may.
+        let playlist = StubJSON.subsonic(["playlist": ["id": "pl1", "name": "P", "entry": [
+            ["id": "t1", "title": "New", "artist": "A", "album": "Alb", "duration": 100, "suffix": "flac"]
+        ]]])
+        let playlistServer = try StubHTTP(routes: [["endpoint": "getPlaylist", "match": ["id": "pl1"], "body": playlist]])
+        let syncClient = NavidromeClient(credentials: CredentialStore(
+            defaults: defaults, keychain: MemoryKeychain(), requestCache: URLCache(memoryCapacity: 0, diskCapacity: 0)
+        ))
+        precondition(syncClient.configure(url: playlistServer.baseURL, username: "stub", password: "fake-pass"))
+        let sync = PlaylistSyncService(navidrome: syncClient, pipeline: queuePipeline, appleMusic: queueFake,
+                                       queueVM: queue, defaults: defaults, notifier: { _, _ in })
+        sync.addLink(PlaylistLink(navidromePlaylistId: "pl1", navidromePlaylistName: "P",
+                                  appleMusicPlaylistName: "AM", autoSync: false, libraryOnly: true))
+        await sync.syncNow(id: "pl1")
+        precondition(queue.jobs.count == 3 && !queue.isRunning, "Sync must not restart a queue Music can't copy for")
+        queue.start()
+        while queue.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+        precondition(queueFake.importCalls == 2)
 
         // Re-process with Music's copy setting off: stop, keep the old track and the new file.
         let catalog = StubJSON.subsonic([
@@ -174,6 +218,17 @@ struct ReprocessTempFileTests {
         precondition(reprocessFake.library.contains { $0.databaseID == 10 })
         precondition(FileManager.default.fileExists(atPath: keptReprocessFile.path), "The new file must be kept")
         precondition(reprocessor.lastSummary?.contains("Media folder") == true)
+
+        // The file must also be kept when the imported track fails the identity check.
+        reprocessFake.library = [oldTrack]
+        reprocessFake.nextImportedInfo = LibraryTrackInfo(
+            databaseID: 0, title: "Other", artist: "Artist", kind: "Apple Lossless audio file",
+            bitRate: 0, hasArtwork: false, album: "Album", duration: 200
+        )
+        await reprocessor.reprocessAll(format: .alac, quality: .high, embedArt: false)
+        guard let mismatchedFile = reprocessPipeline.lastOutputURL else { fatalError("Missing output") }
+        precondition(reprocessFake.deleteCalls == 0)
+        precondition(FileManager.default.fileExists(atPath: mismatchedFile.path), "Music still points at this file")
 
         // Normal replace path: when Music owns its copy, the old track is deleted and temp output removed.
         let okFake = FakeAppleMusic()

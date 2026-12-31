@@ -159,34 +159,43 @@ class AppleMusicService {
     /// Whether a track's location is still the imported temp file or another file in the
     /// temporary directory, rather than Music's own copy.
     static func isTemporaryLocation(_ locationPath: String, importedURL: URL) -> Bool {
-        let location = URL(fileURLWithPath: locationPath).resolvingSymlinksInPath().path
-        let imported = importedURL.resolvingSymlinksInPath().path
-        if location == imported { return true }
-        let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        // Foundation drops /private only for paths that exist, so drop it for every path.
+        func resolved(_ url: URL) -> String {
+            let path = url.resolvingSymlinksInPath().path
+            return path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
+        }
+        let location = resolved(URL(fileURLWithPath: locationPath))
+        if location == resolved(importedURL) { return true }
+        let temp = resolved(FileManager.default.temporaryDirectory)
         let prefix = temp.hasSuffix("/") ? temp : temp + "/"
         return location.hasPrefix(prefix)
     }
 
     /// Whether Music made its own copy of an imported file. With "Copy files to Music
     /// Media folder when adding to library" off, the track points at the temporary file,
-    /// so callers must keep that file and stop instead of deleting it.
+    /// so callers must keep that file and stop instead of deleting it. A failed read is
+    /// retried, because Music can be briefly busy after an import.
     func ownsCopy(databaseID: Int, of importedURL: URL) async throws -> Bool {
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
-            let location = try await osascriptResult("""
-            tell application "Music"
-                set matches to (tracks of library playlist 1 whose database ID is \(databaseID))
-                if (count of matches) is not 1 then error "Track is no longer available"
-                set t to item 1 of matches
-                set f to location of t
-                return POSIX path of f
-            end tell
-            """).trimmingCharacters(in: .newlines)
-            if !location.isEmpty, !Self.isTemporaryLocation(location, importedURL: importedURL) {
+            if let location = try? await trackLocation(databaseID: databaseID), !location.isEmpty,
+               !Self.isTemporaryLocation(location, importedURL: importedURL) {
                 return true
             }
         }
         return false
+    }
+
+    func trackLocation(databaseID: Int) async throws -> String {
+        try await osascriptResult("""
+        tell application "Music"
+            set matches to (tracks of library playlist 1 whose database ID is \(databaseID))
+            if (count of matches) is not 1 then error "Track is no longer available"
+            set t to item 1 of matches
+            set f to location of t
+            return POSIX path of f
+        end tell
+        """).trimmingCharacters(in: .newlines)
     }
 
     /// Sets cover art on an existing library track from raw image data.
