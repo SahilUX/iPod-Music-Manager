@@ -130,8 +130,12 @@ final class ImportRecordStore: ObservableObject {
     @Published private(set) var records: [ImportRecord] = []
 
     private let storageKey = "com.sahil.ipm.importRecords"
+    private let defaults: UserDefaults
 
-    init() { load() }
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        load()
+    }
 
     /// Insert or replace the record for a (title, artist) pair.
     func upsert(_ record: ImportRecord, replacing previousID: String? = nil) {
@@ -156,11 +160,11 @@ final class ImportRecordStore: ObservableObject {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(records) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey)
+        defaults.set(data, forKey: storageKey)
     }
 
     private func load() {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
+        guard let data = defaults.data(forKey: storageKey),
               let saved = try? JSONDecoder().decode([ImportRecord].self, from: data) else { return }
         records = saved
     }

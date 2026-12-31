@@ -150,11 +150,21 @@ class AppleMusicService {
             .filter { !$0.isEmpty }
     }
 
+    /// Whether a track's location is still the imported temp file or another file in the
+    /// temporary directory, rather than Music's own copy.
+    static func isTemporaryLocation(_ locationPath: String, importedURL: URL) -> Bool {
+        let location = URL(fileURLWithPath: locationPath).resolvingSymlinksInPath().path
+        let imported = importedURL.resolvingSymlinksInPath().path
+        if location == imported { return true }
+        let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        let prefix = temp.hasSuffix("/") ? temp : temp + "/"
+        return location.hasPrefix(prefix)
+    }
+
     /// Whether Music made its own copy of an imported file. With "Copy files to Music
     /// Media folder when adding to library" off, the track points at the temporary file,
-    /// which is deleted after the import.
+    /// so callers must keep that file and stop instead of deleting it.
     func ownsCopy(databaseID: Int, of importedURL: URL) async throws -> Bool {
-        let imported = importedURL.resolvingSymlinksInPath().path
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
             let location = try await osascriptResult("""
@@ -166,7 +176,7 @@ class AppleMusicService {
                 return POSIX path of f
             end tell
             """).trimmingCharacters(in: .newlines)
-            if !location.isEmpty, URL(fileURLWithPath: location).resolvingSymlinksInPath().path != imported {
+            if !location.isEmpty, !Self.isTemporaryLocation(location, importedURL: importedURL) {
                 return true
             }
         }
