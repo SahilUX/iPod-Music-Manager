@@ -100,13 +100,19 @@ final class PlaylistSyncService: ObservableObject {
             // --- Removals: tracks that left the Navidrome playlist since last sync ---
             // For a playlist link, remove them from the Apple Music playlist (library
             // untouched). For a library-only link there's no playlist, so just forget them.
+            // A song re-listed under a new server ID still belongs in the playlist, and a
+            // failed removal stays recorded so the next sync retries it.
             let removedIds = links[idx].syncedTrackIds.subtracting(currentIds)
+            let currentKeys = Set(tracks.map { TrackMatch.key(title: $0.title, artist: $0.artist ?? "") })
+            var removedCount = 0
             for removedId in removedIds {
-                if !libraryOnly, let info = links[idx].syncedTrackInfo[removedId] {
-                    await appleMusic.removeTrackFromPlaylist(
+                if !libraryOnly, let info = links[idx].syncedTrackInfo[removedId],
+                   !currentKeys.contains(TrackMatch.key(title: info.title, artist: info.artist)) {
+                    guard await appleMusic.removeTrackFromPlaylist(
                         title: info.title, artist: info.artist, playlistName: playlistName
-                    )
+                    ) else { continue }
                 }
+                removedCount += 1
                 links[idx].syncedTrackIds.remove(removedId)
                 links[idx].syncedTrackInfo.removeValue(forKey: removedId)
             }
@@ -115,6 +121,7 @@ final class PlaylistSyncService: ObservableObject {
             // In library  -> ensure it's in the playlist (add by ID if missing).
             // Not in library -> enqueue for download/convert/import.
             var toEnqueue: [NavidromeTrack] = []
+            var hasPendingJobs = false
             var addedToPlaylist = 0
             for track in tracks {
                 links[idx].syncedTrackIds.insert(track.id)
@@ -126,6 +133,9 @@ final class PlaylistSyncService: ObservableObject {
                         try? await appleMusic.addTrackToPlaylistByID(databaseID: dbID, playlistName: playlistName)
                         addedToPlaylist += 1
                     }
+                } else if queueVM.hasPendingJob(trackID: track.id, playlistName: libraryOnly ? nil : playlistName) {
+                    // A stopped queue keeps its jobs; adding them again would grow it on every sync.
+                    hasPendingJobs = true
                 } else {
                     toEnqueue.append(track)
                 }
@@ -136,15 +146,15 @@ final class PlaylistSyncService: ObservableObject {
                     track: track, targetPlaylistName: libraryOnly ? nil : playlistName
                 ))
             }
-            if !toEnqueue.isEmpty, !queueVM.isRunning { queueVM.start() }
+            if !toEnqueue.isEmpty || hasPendingJobs, !queueVM.isRunning { queueVM.start() }
 
             links[idx].lastSyncedAt = Date()
             save()
 
-            let changed = toEnqueue.count + addedToPlaylist + removedIds.count
+            let changed = toEnqueue.count + addedToPlaylist + removedCount
             if changed > 0 {
                 await notify(playlistName: links[idx].navidromePlaylistName,
-                             added: toEnqueue.count + addedToPlaylist, removed: removedIds.count)
+                             added: toEnqueue.count + addedToPlaylist, removed: removedCount)
             }
         } catch {
             // Interpolating a URLError prints the request URL, which carries the auth token.
