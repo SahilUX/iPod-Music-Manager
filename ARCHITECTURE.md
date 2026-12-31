@@ -47,7 +47,7 @@ SwiftUI app wired in `App/iPodMusicManagerApp.swift`, which constructs the share
 
 ### Import data flow (QueueViewModel.processJob)
 
-1. Build a tolerant **library index** once per queue run (`TrackMatch.key` → track database ID).
+1. Build a tolerant **library index** once per queue run (`TrackMatch.key` → track database ID). If the library read returns nil (Music busy, timeout, script error), stop the run before any job is processed; a failed read is never an empty library.
 2. Per job: if the track's key is already in the index → **duplicate**: don't re-import, just add it to the target playlist by database ID; mark `.alreadyInLibrary`.
 3. Otherwise: download FLAC (or use local file) → `ConversionPipeline.convert` → `AppleMusicService.importTrack` (returns the new track's **database ID**, or nil if Apple Music silently rejected it) → add to playlist by ID → write an `ImportRecord`.
 
@@ -59,7 +59,7 @@ SwiftUI app wired in `App/iPodMusicManagerApp.swift`, which constructs the share
   - **Exact operations** (add-to-playlist, remove-from-playlist, delete, replace) use Apple Music **`database ID`**, never title/artist `whose` clauses. This is deliberate — title/artist matching caused false "rejected" errors and missed removals.
 - **Replace is import-verify-then-delete.** `LibraryReprocessor.reconvert` imports the new file and confirms a new track landed *before* deleting the old one (by database ID). Re-processing requires an in-session scan and a unique FLAC match on title, full artist credit, album, and duration (within one second). Older records alone cannot authorize a change. Replacements require confirmation and check the imported track’s identity, and that Music holds its own copy of the file, before deleting the original. Artwork and deletion recheck the original identity in their AppleScript commands.
 - **No `activate` in `importTrack`.** Adding a track must not steal focus. (`iPodService` sync keeps `activate` — it's a deliberate user action.)
-- **Playlist sync reconciles membership** (`PlaylistSyncService.syncNow`): every current Navidrome-playlist track that's in the library is ensured present in the Apple Music playlist (add by ID, dedup-safe); tracks not in the library are enqueued. This self-heals playlists left empty by older bugs and re-downloads tracks missing from the library (no separate self-heal step).
+- **Playlist sync reconciles membership** (`PlaylistSyncService.syncNow`): every current Navidrome-playlist track that's in the library is ensured present in the Apple Music playlist (add by ID, dedup-safe); tracks not in the library are enqueued. This self-heals playlists left empty by older bugs and re-downloads tracks missing from the library (no separate self-heal step). If the library read or a playlist membership read returns nil, the sync stops without removing, adding, enqueuing or updating `lastSyncedAt`.
 - **Library-only links** (`PlaylistLink.libraryOnly`): import into the Apple Music library with **no** playlist created/maintained (reach the iPod via whole-library sync). Removals just forget the track; they never touch the library.
 - **AppleScript reads use an "OK" marker.** `allLibraryTracks` / `playlistTrackIdentities` prefix output with `OK` so a read *error* (nil) is distinguishable from a genuinely *empty* result. Never treat nil as empty when it can trigger destructive/sync decisions.
 

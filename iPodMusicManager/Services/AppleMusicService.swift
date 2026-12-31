@@ -16,7 +16,7 @@ struct LibraryTrackInfo {
     }
 }
 
-final class AppleMusicService {
+class AppleMusicService {
 
     /// Adds a file to the library and returns the new track's database ID — or nil if
     /// Apple Music silently ignored it (e.g. FLAC). The ID lets callers reference the
