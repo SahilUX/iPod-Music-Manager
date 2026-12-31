@@ -234,6 +234,18 @@ class AppleMusicService {
         """
     }
 
+    /// Reads one library track's Music metadata, retrying briefly while Music settles after an import.
+    func libraryTrack(databaseID: Int) async -> LibraryTrackInfo? {
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+            if let tracks = await allLibraryTracks(databaseID: databaseID),
+               let track = tracks.first(where: { $0.databaseID == databaseID }) {
+                return track
+            }
+        }
+        return nil
+    }
+
     /// Reads every library track's title/artist/kind/bitrate/artwork state in one pass.
     /// Fields are separated by ASCII 30 and records by newline so titles/artists
     /// containing tabs or other punctuation parse cleanly. Returns nil if the library
