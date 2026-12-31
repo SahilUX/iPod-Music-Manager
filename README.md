@@ -99,7 +99,7 @@ Tracks are identified across sources by normalized title + primary artist (so mu
 2. Click **+** → pick a Navidrome playlist → name the Apple Music playlist → set sync interval
 3. The app syncs immediately, then on your chosen schedule (15 min → 24 hr)
 4. Tracks removed from the Navidrome playlist are removed from the Apple Music playlist on the next sync (the library copy is kept)
-5. Each sync reconciles membership — tracks already in your library but missing from the playlist are re-added, and missing tracks are re-downloaded
+5. Each sync reconciles membership — tracks already in your library but missing from the playlist are re-added, and missing tracks are re-downloaded. If Music's library can't be read, the sync stops and retries on the next interval instead of treating the library as empty.
 6. Toggle **Library only (no playlist)** on a link to import its songs into the library without creating an Apple Music playlist
 
 > **Finder only lists non-empty playlists** for iPod sync — if a linked playlist doesn't appear, sync it so it has tracks.

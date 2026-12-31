@@ -16,7 +16,7 @@ struct LibraryTrackInfo {
     }
 }
 
-final class AppleMusicService {
+class AppleMusicService {
 
     /// Adds a file to the library and returns the new track's database ID — or nil if
     /// Apple Music silently ignored it (e.g. FLAC). The ID lets callers reference the
@@ -70,16 +70,22 @@ final class AppleMusicService {
     /// Removes a track from a user playlist using tolerant matching: it reads the
     /// playlist's tracks, matches by normalized title + primary artist (so multi-artist
     /// tracks aren't missed), and deletes the matching entries by database ID. Only the
-    /// playlist entry is removed — the library track is untouched.
-    func removeTrackFromPlaylist(title: String, artist: String, playlistName: String) async {
-        guard let entries = await playlistTrackIdentities(playlistName: playlistName) else { return }
+    /// playlist entry is removed — the library track is untouched. Returns false if the
+    /// playlist couldn't be read or an entry couldn't be deleted.
+    func removeTrackFromPlaylist(title: String, artist: String, playlistName: String) async -> Bool {
+        guard let entries = await playlistTrackIdentities(playlistName: playlistName) else { return false }
         let targetKey = TrackMatch.key(title: title, artist: artist)
         let ids = entries
             .filter { TrackMatch.key(title: $0.title, artist: $0.artist) == targetKey }
             .map(\.id)
-        for id in ids {
-            try? await deletePlaylistTrackByID(databaseID: id, playlistName: playlistName)
+        do {
+            for id in ids {
+                try await deletePlaylistTrackByID(databaseID: id, playlistName: playlistName)
+            }
+        } catch {
+            return false
         }
+        return true
     }
 
     /// (databaseID, title, artist) for each track in a user playlist. Returns [] if the

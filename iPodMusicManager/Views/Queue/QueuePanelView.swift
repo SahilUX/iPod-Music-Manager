@@ -68,6 +68,13 @@ struct QueuePanelView: View {
 
     private var controls: some View {
         VStack(spacing: 8) {
+            if let err = queueVM.runError {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
             let total = queueVM.jobs.count
             let done = queueVM.jobs.filter { $0.isFinished }.count
             if total > 0 {

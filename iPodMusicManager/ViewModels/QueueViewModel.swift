@@ -6,12 +6,25 @@ final class QueueViewModel: ObservableObject {
     @Published var jobs: [ConversionJob] = []
     @Published var isRunning = false
     @Published var showQueue = false
+    @Published var runError: String?
 
-    private var pipeline = ConversionPipeline()
-    private var appleMusic = AppleMusicService()
+    private let pipeline: ConversionPipeline
+    private let appleMusic: AppleMusicService
+    private let defaults: UserDefaults
+    private let notifier: (_ title: String, _ body: String) async -> Void
     private var navidrome: NavidromeClient?
     private var recordStore: ImportRecordStore?
     private var runTask: Task<Void, Never>?
+
+    init(pipeline: ConversionPipeline = ConversionPipeline(),
+         appleMusic: AppleMusicService = AppleMusicService(),
+         defaults: UserDefaults = .standard,
+         notifier: @escaping (_ title: String, _ body: String) async -> Void = QueueViewModel.systemNotify) {
+        self.pipeline = pipeline
+        self.appleMusic = appleMusic
+        self.defaults = defaults
+        self.notifier = notifier
+    }
 
     func configure(navidrome: NavidromeClient, recordStore: ImportRecordStore? = nil) {
         self.navidrome = navidrome
@@ -43,6 +56,10 @@ final class QueueViewModel: ObservableObject {
         showQueue = true
     }
 
+    func hasPendingJob(trackID: String, playlistName: String?) -> Bool {
+        jobs.contains { !$0.isFinished && $0.track.id == trackID && $0.targetPlaylistName == playlistName }
+    }
+
     func removeJob(id: UUID) {
         guard !isRunning else { return }
         jobs.removeAll { $0.id == id }
@@ -62,6 +79,7 @@ final class QueueViewModel: ObservableObject {
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        runError = nil
         runTask = Task { await processQueue() }
     }
 
@@ -79,7 +97,13 @@ final class QueueViewModel: ObservableObject {
     private var libraryIndex: [String: Int] = [:]
 
     private func processQueue() async {
-        await buildLibraryIndex()
+        guard await buildLibraryIndex() else {
+            // A failed read is not an empty library: importing against an empty index would
+            // re-import every track and can fire unattended on a sync timer.
+            runError = "Couldn't read the Apple Music library. The queue was stopped before importing anything."
+            isRunning = false
+            return
+        }
         for job in jobs where job.status == .queued {
             if Task.isCancelled { break }
             await processJob(job)
@@ -90,14 +114,15 @@ final class QueueViewModel: ObservableObject {
         if done + failed > 0 { await sendNotification(done: done, failed: failed) }
     }
 
-    private func buildLibraryIndex() async {
-        guard let snapshot = await appleMusic.allLibraryTracks() else { return }
+    private func buildLibraryIndex() async -> Bool {
+        guard let snapshot = await appleMusic.allLibraryTracks() else { return false }
         var idx: [String: Int] = [:]
         for t in snapshot {
             let key = TrackMatch.key(title: t.title, artist: t.artist)
             if idx[key] == nil { idx[key] = t.databaseID }
         }
         libraryIndex = idx
+        return true
     }
 
     private func processJob(_ job: ConversionJob) async {
@@ -131,7 +156,6 @@ final class QueueViewModel: ObservableObject {
             }
 
             job.status = .converting
-            let defaults = UserDefaults.standard
             let embedArt = defaults.object(forKey: "embedAlbumArt") as? Bool ?? true
             let format = OutputFormat(rawValue: defaults.string(forKey: "outputFormat") ?? "") ?? .aac
             let quality = QualityTier(rawValue: defaults.string(forKey: "outputQuality") ?? "") ?? .high
@@ -177,12 +201,17 @@ final class QueueViewModel: ObservableObject {
     }
 
     private func sendNotification(done: Int, failed: Int) async {
+        await notifier("Import Complete",
+                       "\(done) track\(done == 1 ? "" : "s") imported\(failed > 0 ? ", \(failed) failed" : "").")
+    }
+
+    static func systemNotify(title: String, body: String) async {
         let content = UNMutableNotificationContent()
-        content.title = "Import Complete"
-        content.body = "\(done) track\(done == 1 ? "" : "s") imported\(failed > 0 ? ", \(failed) failed" : "")."
+        content.title = title
+        content.body = body
         content.sound = .default
-        let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        try? await UNUserNotificationCenter.current().add(req)
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 }
 
