@@ -4,6 +4,8 @@ struct AlbumGridView: View {
     let artist: ArtistDetailResponse
     @EnvironmentObject var libraryVM: LibraryViewModel
     @EnvironmentObject var queueVM: QueueViewModel
+    @State private var isAddingAll = false
+    @State private var queueError: String?
 
     private let columns = [GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 16)]
 
@@ -20,6 +22,14 @@ struct AlbumGridView: View {
         .safeAreaInset(edge: .top) {
             artistHeader
         }
+        .alert("Couldn't Add to Queue", isPresented: Binding(
+            get: { queueError != nil },
+            set: { if !$0 { queueError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(queueError ?? "")
+        }
     }
 
     private var artistHeader: some View {
@@ -33,26 +43,36 @@ struct AlbumGridView: View {
             }
             Spacer()
             Button("Add All to Queue") {
-                let tracks = (artist.album ?? []).flatMap { _ in [NavidromeTrack]() }
-                _ = tracks
-                Task {
-                    for album in artist.album ?? [] {
-                        if let detail = try? await libraryVM.selectedAlbumDetail,
-                           detail.id == album.id,
-                           let songs = detail.song {
-                            queueVM.enqueue(tracks: songs)
-                        } else if let detail = try? await NavidromeClient().getAlbum(id: album.id),
-                                  let songs = detail.song {
-                            queueVM.enqueue(tracks: songs)
-                        }
-                    }
-                }
+                addAllToQueue()
             }
             .buttonStyle(.bordered)
+            .disabled(isAddingAll)
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.regularMaterial)
+    }
+
+    private func addAllToQueue() {
+        guard !isAddingAll else { return }
+        isAddingAll = true
+        Task {
+            var failures: [String] = []
+            for album in artist.album ?? [] {
+                do {
+                    let songs = try await libraryVM.albumSongs(id: album.id)
+                    if !songs.isEmpty { queueVM.enqueue(tracks: songs) }
+                } catch {
+                    failures.append("\(album.name): \(error.localizedDescription)")
+                }
+            }
+            isAddingAll = false
+            if let first = failures.first {
+                queueError = failures.count == 1
+                    ? first
+                    : "\(failures.count) albums couldn't be added. \(first)"
+            }
+        }
     }
 }
 
@@ -60,6 +80,8 @@ struct AlbumCard: View {
     let album: NavidromeAlbum
     @EnvironmentObject var libraryVM: LibraryViewModel
     @EnvironmentObject var queueVM: QueueViewModel
+    @State private var isAdding = false
+    @State private var queueError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -79,13 +101,31 @@ struct AlbumCard: View {
         }
         .contextMenu {
             Button("Add Album to Queue") {
-                Task {
-                    if let detail = try? await NavidromeClient().getAlbum(id: album.id),
-                       let songs = detail.song {
-                        queueVM.enqueue(tracks: songs)
-                    }
-                }
+                addToQueue()
             }
+            .disabled(isAdding)
+        }
+        .alert("Couldn't Add to Queue", isPresented: Binding(
+            get: { queueError != nil },
+            set: { if !$0 { queueError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(queueError ?? "")
+        }
+    }
+
+    private func addToQueue() {
+        guard !isAdding else { return }
+        isAdding = true
+        Task {
+            do {
+                let songs = try await libraryVM.albumSongs(id: album.id)
+                if !songs.isEmpty { queueVM.enqueue(tracks: songs) }
+            } catch {
+                queueError = error.localizedDescription
+            }
+            isAdding = false
         }
     }
 }

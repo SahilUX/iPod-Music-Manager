@@ -69,6 +69,11 @@ final class LibraryViewModel: ObservableObject {
         }
     }
 
+    /// Fetches an album's songs through the configured server client.
+    func albumSongs(id: String) async throws -> [NavidromeTrack] {
+        try await client.getAlbum(id: id)?.song ?? []
+    }
+
     func scheduleSearch() {
         searchTask?.cancel()
         let query = searchText
