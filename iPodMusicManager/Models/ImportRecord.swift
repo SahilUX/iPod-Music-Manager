@@ -121,6 +121,32 @@ struct ReprocessIdentity: Codable, Hashable {
         guard matching.count == 1, matching[0].suffix?.lowercased() == "flac" else { return nil }
         return matching[0]
     }
+
+    /// Sources from stored import records that carry an exact Apple Music database ID and
+    /// identical metadata. Ambiguous records and legacy records without an identity are
+    /// ignored. Navidrome sources must still exist as FLAC in the current catalog.
+    static func verifiedStoredSources(for identities: [Self], records: [ImportRecord],
+                                      flacIDs: Set<String>) -> [Int: ImportRecord.Source] {
+        var byDatabaseID: [Int: [ImportRecord]] = [:]
+        for record in records {
+            guard let identity = record.libraryIdentity else { continue }
+            byDatabaseID[identity.databaseID, default: []].append(record)
+        }
+        var verified: [Int: ImportRecord.Source] = [:]
+        for identity in identities {
+            let matches = (byDatabaseID[identity.databaseID] ?? []).filter { $0.libraryIdentity == identity }
+            guard matches.count == 1, let record = matches.first else { continue }
+            switch record.source {
+            case .local(let path):
+                guard !path.isEmpty else { continue }
+                verified[identity.databaseID] = record.source
+            case .navidrome(let id):
+                guard flacIDs.contains(id) else { continue }
+                verified[identity.databaseID] = record.source
+            }
+        }
+        return verified
+    }
 }
 
 /// Persistent store of imported-track provenance, shared between the import queue

@@ -174,9 +174,15 @@ final class QueueViewModel: ObservableObject {
                 keepConvertedFile = true
                 throw QueueError.fileNotCopied
             }
+            // Music's own metadata can differ from Navidrome's or the dropped file's name.
+            let importedInfo = await appleMusic.libraryTrack(databaseID: newID)
+
             // Remember it so other jobs for the same track (in other playlists) treat it
             // as a duplicate instead of re-importing.
             libraryIndex[matchKey] = newID
+            if let info = importedInfo {
+                libraryIndex[TrackMatch.key(title: info.title, artist: info.artist)] = newID
+            }
 
             if let playlist = job.targetPlaylistName {
                 try? await appleMusic.addTrackToPlaylistByID(databaseID: newID, playlistName: playlist)
@@ -186,9 +192,10 @@ final class QueueViewModel: ObservableObject {
             let source: ImportRecord.Source = job.localFlacURL.map { .local(path: $0.path) }
                 ?? .navidrome(id: job.track.id)
             recordStore?.upsert(ImportRecord(
-                title: job.track.title,
-                artist: job.track.artist ?? "",
+                title: importedInfo?.title ?? job.track.title,
+                artist: importedInfo?.artist ?? job.track.artist ?? "",
                 source: source,
+                libraryIdentity: importedInfo?.identity,
                 format: format.rawValue,
                 quality: quality.rawValue,
                 embedAlbumArt: embedArt,

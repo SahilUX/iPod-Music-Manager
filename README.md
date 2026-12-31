@@ -29,7 +29,7 @@ Switch icons in **Settings → General → App Icon**.
 | **Zero-copy import** | Temp files are deleted once Music confirms its own copy. If Music's copy-to-Media-folder setting is off, the run stops and keeps the file so no track points at a deleted file. |
 | **Linked playlist sync** | Mirror any Navidrome playlist to Apple Music — additions and removals — on a configurable timer; reconciles membership every sync |
 | **Library-only links** | Optionally import a playlist's songs into the library with no Apple Music playlist (reach the iPod via whole-library sync) |
-| **Re-process library** | Scan for tracks with a unique Navidrome FLAC match. Artwork changes update in place. Format or quality changes require confirmation and can lose play counts, ratings, and date added. |
+| **Re-process library** | Scan for tracks with a unique Navidrome FLAC match or a stored database ID from their import (covers local drops and multi-artist tags). Ambiguous or legacy records are skipped. Artwork changes update in place. Format or quality changes require confirmation and can lose play counts, ratings, and date added. |
 | **Local FLAC drop** | Drag files or folders straight into the app as an alternative to browsing |
 | **Queue panel** | Per-track progress: downloading → converting → importing |
 | **History** | Log of every completed or failed conversion in the current session |

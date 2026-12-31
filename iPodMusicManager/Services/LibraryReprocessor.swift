@@ -58,22 +58,34 @@ final class LibraryReprocessor: ObservableObject {
         guard !tracks.isEmpty else { scanSummary = "No tracks found in Apple Music."; return }
 
         statusText = "Matching against Navidrome…"
-        guard let byTitle = try? await serverTracksByTitle(account: account) else {
+        guard let catalog = try? await serverCatalog(account: account) else {
             scanSummary = "Couldn’t verify Navidrome sources."
             return
         }
-        let sources = ReprocessIdentity.verifiedSources(for: tracks.map(\.identity), byTitle: byTitle)
+        let identities = tracks.map(\.identity)
+        let sources = ReprocessIdentity.verifiedSources(for: identities, byTitle: catalog.byTitle)
+        let storedSources = ReprocessIdentity.verifiedStoredSources(
+            for: identities, records: store.records, flacIDs: catalog.flacIDs
+        )
         var eligible = 0
         for t in tracks {
             guard let fmt = Self.inferFormat(kind: t.kind) else { continue }
             eligible += 1
             let identity = t.identity
-            guard let sourceID = sources[identity] else { continue }
+            let source: ImportRecord.Source
+            if let stored = storedSources[identity.databaseID] {
+                if case .local(let path) = stored, !FileManager.default.fileExists(atPath: path) { continue }
+                source = stored
+            } else if let sourceID = sources[identity] {
+                source = .navidrome(id: sourceID)
+            } else {
+                continue
+            }
 
             scannedRecords.append(ImportRecord(
                 title: t.title,
                 artist: t.artist,
-                source: .navidrome(id: sourceID),
+                source: source,
                 libraryIdentity: identity,
                 format: fmt.rawValue,
                 quality: Self.inferQuality(bitRate: t.bitRate).rawValue,
@@ -90,8 +102,13 @@ final class LibraryReprocessor: ObservableObject {
             + (navidrome.isConnected ? "." : " (connect Navidrome to match more).")
     }
 
-    private func serverTracksByTitle(account: ServerAccount) async throws -> [String: [NavidromeTrack]] {
-        guard navidrome.isConnected else { return [:] }
+    private struct Catalog {
+        let byTitle: [String: [NavidromeTrack]]
+        let flacIDs: Set<String>
+    }
+
+    private func serverCatalog(account: ServerAccount) async throws -> Catalog {
+        guard navidrome.isConnected else { return Catalog(byTitle: [:], flacIDs: []) }
         var songs: [NavidromeTrack] = []
         var seen: Set<String> = []
         while true {
@@ -105,9 +122,11 @@ final class LibraryReprocessor: ObservableObject {
             }
             songs.append(contentsOf: page)
         }
-        return Dictionary(grouping: songs) {
+        let byTitle = Dictionary(grouping: songs) {
             $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+        let flacIDs = Set(songs.filter { $0.suffix?.lowercased() == "flac" }.map(\.id))
+        return Catalog(byTitle: byTitle, flacIDs: flacIDs)
     }
 
     private static func inferFormat(kind: String) -> OutputFormat? {
@@ -176,12 +195,16 @@ final class LibraryReprocessor: ObservableObject {
             return
         }
         let existingIDs = Set(current.map(\.databaseID))
-        guard let byTitle = try? await serverTracksByTitle(account: account) else {
+        guard let catalog = try? await serverCatalog(account: account) else {
             lastSummary = "Couldn’t verify Navidrome sources. Try again after reconnecting."
             return
         }
 
-        let sources = ReprocessIdentity.verifiedSources(for: current.map(\.identity), byTitle: byTitle)
+        let currentIdentities = current.map(\.identity)
+        let sources = ReprocessIdentity.verifiedSources(for: currentIdentities, byTitle: catalog.byTitle)
+        let storedSources = ReprocessIdentity.verifiedStoredSources(
+            for: currentIdentities, records: store.records, flacIDs: catalog.flacIDs
+        )
         var reconverted = 0, artUpdated = 0, skipped = 0, failed = 0
         var stopReason: String?
 
@@ -189,8 +212,8 @@ final class LibraryReprocessor: ObservableObject {
             progress = Double(i) / Double(targets.count)
             statusText = "\(record.title) — \(record.artist)"
             guard currentAccount == account, let identity = record.libraryIdentity,
-                  case .navidrome(let sourceID) = record.source,
-                  sources[identity] == sourceID else {
+                  current.contains(where: { $0.identity == identity }),
+                  isAuthorized(record.source, identity: identity, verified: sources, stored: storedSources) else {
                 skipped += 1
                 continue
             }
@@ -230,6 +253,21 @@ final class LibraryReprocessor: ObservableObject {
         lastSummary = parts.isEmpty ? "Nothing to do." : parts.joined(separator: ", ") + "."
         if let stopReason { lastSummary = "\(stopReason) \(lastSummary ?? "")" }
         await notify(summary: lastSummary ?? "")
+    }
+
+    private func isAuthorized(_ source: ImportRecord.Source, identity: ReprocessIdentity,
+                              verified: [ReprocessIdentity: String],
+                              stored: [Int: ImportRecord.Source]) -> Bool {
+        switch source {
+        case .navidrome(let id):
+            if verified[identity] == id { return true }
+            if case .navidrome(let storedID)? = stored[identity.databaseID], storedID == id { return true }
+            return false
+        case .local(let path):
+            guard FileManager.default.fileExists(atPath: path) else { return false }
+            if case .local(let storedPath)? = stored[identity.databaseID], storedPath == path { return true }
+            return false
+        }
     }
 
     // MARK: - Album art in place
