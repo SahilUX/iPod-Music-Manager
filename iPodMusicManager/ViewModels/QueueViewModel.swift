@@ -7,6 +7,9 @@ final class QueueViewModel: ObservableObject {
     @Published var isRunning = false
     @Published var showQueue = false
     @Published var runError: String?
+    /// Music isn't copying imported files. Playlist sync must not restart the queue on its
+    /// timer until the user has started it again.
+    private(set) var stoppedForMissingCopy = false
 
     private let pipeline: ConversionPipeline
     private let appleMusic: AppleMusicService
@@ -80,6 +83,7 @@ final class QueueViewModel: ObservableObject {
         guard !isRunning else { return }
         isRunning = true
         runError = nil
+        stoppedForMissingCopy = false
         runTask = Task { await processQueue() }
     }
 
@@ -106,7 +110,12 @@ final class QueueViewModel: ObservableObject {
         }
         for job in jobs where job.status == .queued {
             if Task.isCancelled { break }
-            await processJob(job)
+            if !(await processJob(job)) {
+                // The job row shows only two lines of its error.
+                runError = job.errorMessage
+                stoppedForMissingCopy = true
+                break
+            }
         }
         isRunning = false
         let done = jobs.filter { $0.status == .done }.count
@@ -125,7 +134,8 @@ final class QueueViewModel: ObservableObject {
         return true
     }
 
-    private func processJob(_ job: ConversionJob) async {
+    /// Returns false when the run must stop before starting another job.
+    private func processJob(_ job: ConversionJob) async -> Bool {
         let tmpFlac = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(UUID().uuidString).flac")
 
@@ -141,7 +151,7 @@ final class QueueViewModel: ObservableObject {
                     try? await appleMusic.addTrackToPlaylistByID(databaseID: existingID, playlistName: playlist)
                 }
                 job.status = .alreadyInLibrary
-                return
+                return true
             }
 
             let flacURL: URL
@@ -164,12 +174,18 @@ final class QueueViewModel: ObservableObject {
             ) { p in
                 Task { @MainActor in job.convertProgress = p }
             }
-            defer { try? FileManager.default.removeItem(at: m4aURL) }
+            var keepConvertedFile = false
+            defer { if !keepConvertedFile { try? FileManager.default.removeItem(at: m4aURL) } }
 
             job.status = .importing
             // nil: Apple Music silently rejected the format (e.g. FLAC).
             guard let newID = try await appleMusic.importTrack(m4aURL: m4aURL) else {
                 throw QueueError.importRejected(format)
+            }
+            guard (try? await appleMusic.ownsCopy(databaseID: newID, of: m4aURL)) == true else {
+                // Music points at this temp file; deleting it would leave a broken song.
+                keepConvertedFile = true
+                throw QueueError.fileNotCopied
             }
             // Remember it so other jobs for the same track (in other playlists) treat it
             // as a duplicate instead of re-importing.
@@ -193,10 +209,13 @@ final class QueueViewModel: ObservableObject {
             ))
 
             job.status = .done
+            return true
 
         } catch {
             job.status = .failed
             job.errorMessage = error.localizedDescription
+            if case QueueError.fileNotCopied = error { return false }
+            return true
         }
     }
 
@@ -218,6 +237,7 @@ final class QueueViewModel: ObservableObject {
 enum QueueError: LocalizedError {
     case notConfigured
     case importRejected(OutputFormat)
+    case fileNotCopied
 
     var errorDescription: String? {
         switch self {
@@ -228,6 +248,8 @@ enum QueueError: LocalizedError {
                 return "Apple Music can't import FLAC. Choose Apple Lossless in Settings for lossless playback."
             }
             return "Apple Music rejected the \(format.label) file — it didn't appear in the library."
+        case .fileNotCopied:
+            return "Apple Music didn't confirm its own copy of the imported file, so the queue was stopped. The new song may play from a temporary file that macOS can delete. In Music, turn on Settings → Files → “Copy files to Music Media folder when adding to library”, remove the new song from Music, then add it again."
         }
     }
 }

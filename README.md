@@ -26,7 +26,7 @@ Switch icons in **Settings → General → App Icon**.
 | **Navidrome browser** | Browse artists → albums → tracks with artwork, direct from your server |
 | **Format & quality choice** | Output AAC, Apple Lossless (ALAC), MP3, or FLAC — with Maximum/High/Medium/Low (320/256/192/128 kbps) tiers for lossy formats, and an album-art embedding toggle |
 | **FLAC conversion pipeline** | ffmpeg + Apple's `afconvert` (AAC) with full metadata/artwork injection; verifies each track actually lands in Apple Music |
-| **Zero-copy import** | Every temp file is deleted the moment the track lands in Apple Music |
+| **Zero-copy import** | Temp files are deleted once Music confirms its own copy. If Music's copy-to-Media-folder setting is off, the run stops and keeps the file so no track points at a deleted file. |
 | **Linked playlist sync** | Mirror any Navidrome playlist to Apple Music — additions and removals — on a configurable timer; reconciles membership every sync |
 | **Library-only links** | Optionally import a playlist's songs into the library with no Apple Music playlist (reach the iPod via whole-library sync) |
 | **Re-process library** | Scan for tracks with a unique Navidrome FLAC match. Artwork changes update in place. Format or quality changes require confirmation and can lose play counts, ratings, and date added. |
@@ -85,8 +85,8 @@ ConversionPipeline → chosen format/quality
     ▼  osascript (add POSIX file) — returns new track's database ID
 Apple Music library (+ playlist, added by database ID)
     │
-    ▼  cleanup
-All temp files deleted
+    ▼  verify Music's copy, cleanup
+Temp files deleted after Music's own copy is confirmed
 ```
 
 Tracks are identified across sources by normalized title + primary artist (so multi-artist / "feat." tracks match), while playlist add/remove/replace operate by Apple Music **database ID** — see `ARCHITECTURE.md` for the architecture and rationale.
