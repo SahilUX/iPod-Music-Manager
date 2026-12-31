@@ -42,7 +42,7 @@ struct AlbumGridView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(isAddingAll ? "Adding…" : "Add All to Queue") {
+            Button("Add All to Queue") {
                 addAllToQueue()
             }
             .buttonStyle(.bordered)
