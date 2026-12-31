@@ -333,18 +333,20 @@ final class LibraryReprocessor: ObservableObject {
         let playlists = try await appleMusic.playlistsContaining(databaseID: identity.databaseID)
         guard currentAccount == account else { return false }
         guard let newID = try await appleMusic.importTrack(m4aURL: outURL),
-              !existingIDs.contains(newID),
-              let newTracks = await appleMusic.allLibraryTracks(databaseID: newID),
-              newTracks.contains(where: {
-                  $0.databaseID == newID && $0.identity.matchKey == identity.matchKey
-                      && abs(Double($0.duration) - Double(identity.duration)) <= 1
-              }) else {
+              !existingIDs.contains(newID) else {
             throw QueueError.importRejected(format)
         }
         guard (try? await appleMusic.ownsCopy(databaseID: newID, of: outURL)) == true else {
             // Music points at this temp file; deleting it would leave the new track broken.
             keepOutput = true
             throw ReprocessError.fileNotCopied
+        }
+        guard let newTracks = await appleMusic.allLibraryTracks(databaseID: newID),
+              newTracks.contains(where: {
+                  $0.databaseID == newID && $0.identity.matchKey == identity.matchKey
+                      && abs(Double($0.duration) - Double(identity.duration)) <= 1
+              }) else {
+            throw QueueError.importRejected(format)
         }
         guard currentAccount == account else { return false }
         try await appleMusic.deleteTrack(matching: identity)
@@ -392,6 +394,6 @@ enum ReprocessError: LocalizedError {
     case fileNotCopied
 
     var errorDescription: String? {
-        "Stopped: Apple Music didn’t copy the new file into its Media folder. The old track was kept and the new track and its file were left in place. In Music, turn on Settings → Files → “Copy files to Music Media folder when adding to library”."
+        "Stopped: Apple Music didn’t confirm its own copy of the new file. The old track was kept. The new track may play from a temporary file that macOS can delete. Before trying again, in Music turn on Settings → Files → “Copy files to Music Media folder when adding to library”."
     }
 }
